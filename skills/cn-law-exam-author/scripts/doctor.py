@@ -60,6 +60,13 @@ def main() -> int:
     print("  2. 免费离线替代：接入开源 china-law-search (flk.npc.gov.cn 离线 SQLite MCP) -> 零成本逐字法条核验")
     print("  3. 人工/网页补证：从 flk.npc.gov.cn / court.gov.cn 查证逐字原文填入 verified_evidence_store.json")
 
+    print("\n=== 首次使用提示：两种可选进阶方案（开箱即用之外） ===")
+    print("  当前内置 2026 广义民商法 6 科知识骨架，零配置即可直接出题；如需进一步个性化，可二选一（或同时启用）：")
+    print("  [进阶方案 A｜法考增强私库] 挂载你本地的法考指导书 / 历年真题 PDF（解锁案例结构、九大本切片与真题查重）：")
+    print("      python scripts/build_local_index.py --guides-dir <指导书目录> --past-exams-dir <真题目录> --out-db <工作区>/index/bar_private.sqlite")
+    print("  [进阶方案 B｜法学本科个性化私库] 挂载本校教学大纲 / 教师课件(PDF/DOCX/MD/TXT) / 往届期末卷（锁课堂重点与学派立场）：")
+    print("      python scripts/build_local_index.py --course-dir <课程资料目录> --course-name \"<课程名>\" --out-db <工作区>/index/course_private.sqlite")
+
     print(f"\n体检结论: {'READY（可立即出题）' if ok else 'NEEDS FIX（请先修复上述 FAIL 项）'}")
     return 0 if ok else 1
 
