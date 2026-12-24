@@ -23,12 +23,25 @@
         "recalled_past_exam",
         "institution_mock",
         "original_mock",
+        "course_syllabus",
+        "lecture_slides",
+        "textbook_chapter",
+        "past_course_exam",
         "unknown"
       ]
     },
     "usage": {
       "type": "string",
-      "enum": ["scope_lock", "knowledge_structure", "case_design", "style_calibration", "reference_only"]
+      "enum": [
+        "scope_lock",
+        "knowledge_structure",
+        "case_design",
+        "style_calibration",
+        "course_scope_lock",
+        "instructor_emphasis",
+        "course_style_calibration",
+        "reference_only"
+      ]
     },
     "title": { "type": "string" },
     "volume": { "type": ["string", "null"] },

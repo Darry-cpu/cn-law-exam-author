@@ -1,7 +1,7 @@
 ---
 name: cn-law-exam-author
 description: "Author, verify, blind-review, and export China National Uniform Legal Profession Qualification Exam (法考) mock questions and undergraduate law final exam papers (法学本科期末试卷) with strict legal-source verification, temporal validity checks, anti-duplication, and leak-free Word export. Use when the user asks to 出法考题, 出法学本科期末卷, 组卷, 生成法律模拟题, 制定法学评分表, or 审校法考/法学题库. Do NOT use for answering general legal questions, solving an existing exam question for a student, or plain statutory lookup."
-version: 0.8.0
+version: 0.9.0
 ---
 
 # 法考模拟与法学本科期末出题（cn-law-exam-author）
@@ -37,9 +37,10 @@ version: 0.8.0
   ```
   - 无本地私有 PDF 索引时，脚本自动平滑使用内置开源 `knowledge/` 广义民商法（6 科）知识骨架，零配置开箱即用；
   - 有本地私有 PDF 索引且需翻阅九大本扫描页时，可用 `--slice-chapter "<章名关键词>" --slice-out "<工作区临时切片.pdf>"` 按页码切出 3–8 页视觉精读。
+  - **本科课程个性化私库**：若用户提供任课教师大纲、课件 PPT（PDF/DOCX/MD/TXT）、指定教材或往届本校期末卷，可用 `build_local_index.py --course-dir "<课程资料目录>" --course-name "<课程名>" --out-db "<工作区>/index/course.sqlite"` 建课程专属私库，再用 `query_corpus.py --course-only --private-index ...` 精准锚定课堂重点。
 - 读取 `references/source-grading.md`，在工作区登记本次使用的 `materials_inventory.json`。
-- 区分官方公开题、回忆版、机构金题、大纲（`syllabus`）、九大本（`prep_core`）和案例分析指导用书（`prep_case_guide`）；未核书目留空标待核，权限不明不送入生成。
-- 仅在 `bar_exam_mock` 模式下加载法考大纲与辅导书规则；`undergrad_final` 模式以课程章节和学习目标为界，不照搬法考大纲。
+- 区分官方公开题、回忆版、机构金题、大纲（`syllabus`）、九大本（`prep_core`）、案例分析指导用书（`prep_case_guide`）以及本科专属素材（`course_syllabus`、`lecture_slides`、`textbook_chapter`、`past_course_exam`）；未核书目留空标待核，权限不明不送入生成。
+- 仅在 `bar_exam_mock` 模式下加载法考大纲与辅导书规则；`undergrad_final` 模式读取 `references/undergrad-course-adaptation.md`，以课程章节、教师讲义重点和学习目标为界，支持名词解释/概念辨析/法条评析/简答/案例/论述全题型，不照搬法考大纲。
 
 ### Step 2：锁定法源证据包（Verified Evidence Store）
 - 读取 `references/statutory-verification-protocol.md` 与 `references/time-validity.md`，针对每个考点先查工作区 `verified_evidence_store.json`；未命中、跨施行日或有新法修订时，优先调用 `pkulaw-search` MCP（现行逐字取条用 `get_law_article` / `get_law_articles_by_range`，跨施行日历史正文用 `get_law_article_history` / `list_law_versions`，成题法条防幻觉终检用 `verify_law_citations`），严禁凭记忆默写条文，查不到原文即中止放行。
@@ -51,7 +52,7 @@ version: 0.8.0
 - 先锁定 `topic_id`、`legal_elements`、`fact_variables`、`situation_dates` 和 `evidence_refs`，再编写 `stem`、`options`、`answer`、`reasoning` 与 `rubric`，落盘为工作区 `questions.json`（格式见 `schema/question.schema.json`）。
 
 ### Step 4：L1 确定性脚本门禁
-运行校验器（零外部依赖，失败即退回修改）：
+- 运行校验器（零外部依赖，失败即退回修改；法考大卷可加 `--strict-syllabus` 强拦截超纲法规）：
 ```powershell
 python "<skill_dir>/scripts/validate_exam.py" --questions "<workspace>/questions.json" --materials "<workspace>/materials_inventory.json" --evidence "<workspace>/verified_evidence_store.json" --blueprint "<workspace>/blueprint.json"
 ```
@@ -60,7 +61,7 @@ python "<skill_dir>/scripts/validate_exam.py" --questions "<workspace>/questions
 ### Step 5：L2 独立子 Agent 盲审（Blind Solver）
 - 读取 `references/blind-review-protocol.md`。
 - 使用 `invoke_subagent` 启动无历史上下文的独立子 Agent，仅传入脱去答案与解析后的 `题干 + 选项 + 锁定的证据包`。
-- 核对：盲审答案与候选答案完全一致、单选无双解/无解、无关键事实缺失、无事实与法律评价混写。将盲审结论写入 `blind_review` 字段，未通过项直接打回重写并重跑 Step 4。
+- 核对：盲审答案与候选答案完全一致、单选无双解/无解、无关键事实缺失、无事实与法律评价混写；**法考模式同步核对 `difficulty_rating`（1–5）与 `is_trivial_statute_recital`，杜绝把一眼秒杀的直白法条复述题混充中高难真题**。将盲审结论写入 `blind_review` 字段，未通过项直接打回重写并重跑 Step 4。
 
 ### Step 6：白名单导出三类产物与防泄题断言
 ```powershell
@@ -77,7 +78,8 @@ python "<skill_dir>/scripts/export_docx.py" --questions "<workspace>/questions.j
 - 三时间字段与跨施行日核验：`references/time-validity.md`
 - 命题质量红线与干扰项反模式：`references/item-quality-rules.md`
 - 主观题评分表与开闭卷规范：`references/rubric-guide.md`
-- 法考真题风格与争议观点对齐：`references/bar-exam-style-calibration.md`
+- 法考真题风格、难度配比与争议观点对齐：`references/bar-exam-style-calibration.md`
+- 法学本科课程个性化适配与全题型规范：`references/undergrad-course-adaptation.md`
 - 真实案例优先改编规范：`references/real-case-adaptation.md`
 - 独立子 Agent 盲审协议：`references/blind-review-protocol.md`
 - 大批量组卷分块与并行盲审：`references/batch-orchestration.md`

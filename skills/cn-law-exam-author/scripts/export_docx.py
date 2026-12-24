@@ -84,15 +84,18 @@ def export_student_docx(
     )
     add_para_zh(doc, "说明：本卷仅供作答使用。法考专项模拟题与本科期末样题已分别标明模式与分值。")
 
-    # Group by all 6 supported question_types in standard exam order
+    # Group by all 9 supported question_types in standard exam order
     singles = [q for q in questions if q["question_type"] == "single_choice"]
     multis = [q for q in questions if q["question_type"] == "multi_choice"]
     indefs = [q for q in questions if q["question_type"] == "indefinite_choice"]
+    terms = [q for q in questions if q["question_type"] == "term_definition"]
+    dists = [q for q in questions if q["question_type"] == "distinction"]
+    comms = [q for q in questions if q["question_type"] == "statute_commentary"]
     shorts = [q for q in questions if q["question_type"] == "short_answer"]
     cases = [q for q in questions if q["question_type"] == "case_analysis"]
     essays = [q for q in questions if q["question_type"] == "essay"]
 
-    cn_nums = ["一", "二", "三", "四", "五", "六"]
+    cn_nums = ["一", "二", "三", "四", "五", "六", "七", "八", "九"]
     sec_idx = 0
 
     def render_objective_group(items: List[Dict[str, Any]], heading: str, instruction: str) -> None:
@@ -136,14 +139,24 @@ def export_student_docx(
         "作答要求：每题所设选项中至少有一个正确选项，多选、少选、错选或不选均不得分。",
     )
 
-    if shorts:
-        pts_sum = sum(float(x["points"]) for x in shorts)
-        add_heading_zh(doc, f"{cn_nums[sec_idx]}、简答题（共 {len(shorts)} 题，共 {pts_sum:g} 分）", level=2)
+    def render_simple_subjective(items: List[Dict[str, Any]], heading: str, prefix_label: str, blank_lines: str = "\n\n") -> None:
+        nonlocal sec_idx
+        if not items:
+            return
+        pts_sum = sum(float(x["points"]) for x in items)
+        add_heading_zh(doc, f"{cn_nums[sec_idx]}、{heading}（共 {len(items)} 题，共 {pts_sum:g} 分）", level=2)
         sec_idx += 1
-        for idx, q in enumerate(shorts, 1):
+        for idx, q in enumerate(items, 1):
             mode_tag = "法考原创专项模拟" if q["mode"] == "bar_exam_mock" else "本科期末样题"
-            add_para_zh(doc, f"{q['stem']}", bold_prefix=f"{idx}. 【{mode_tag}｜{q['points']:g}分】")
-            add_para_zh(doc, "\n\n")
+            add_para_zh(doc, f"{q['stem']}", bold_prefix=f"{prefix_label}{idx}. 【{mode_tag}｜{q['points']:g}分】")
+            for sq in q.get("sub_questions", []):
+                add_para_zh(doc, f"    {sq}")
+            add_para_zh(doc, blank_lines)
+
+    render_simple_subjective(terms, "名词解释", "", "\n")
+    render_simple_subjective(dists, "概念辨析题", "", "\n\n")
+    render_simple_subjective(comms, "法条评析题", "", "\n\n")
+    render_simple_subjective(shorts, "简答题", "", "\n\n")
 
     if cases:
         pts_sum = sum(float(x["points"]) for x in cases)

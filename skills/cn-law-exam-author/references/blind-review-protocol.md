@@ -20,10 +20,13 @@
 - `solver_answer`（数组）
 - `is_unique_answer`（布尔值）
 - `missing_facts`（列出任何导致双解或无法唯一判定的缺失事实，无则空数组）
+- `difficulty_rating`（1–5 整数：1=直白法条复述送分题，2=法考基础题，3=标准法考中档双跳题，4=法考高难嵌套题，5=极难跨科综合题）
+- `is_trivial_statute_recital`（布尔值：是否为一眼秒杀、缺乏案情嵌套的直白法条复述题）
 - `quality_flags`（是否发现事实与法律评价混写、绝对词泄密、长度异常或争议点未拦截）
 - `brief_reasoning`（仅凭所给法源的独立推导）
 
 **放行条件**：
 1. 客观题：`solver_answer == candidate_answer` 且 `is_unique_answer == true` 且 `missing_facts` 为空；
-2. 主观题：Blind Solver 的独立结论与核心规范路径覆盖标准答案关键点，且无致命事实缺失；
-3. 若任一条件不满足，将 `review_status` 置为 `rejected`，记录 `rejection_reasons`，退回 Author 修订后重跑 L1 与 L2。
+2. 难度对齐（`bar_exam_mock` 模式）：标为 `medium` 或 `hard` 的题目若被盲审判定 `is_trivial_statute_recital == true` 或 `difficulty_rating <= 1`，须打回加压（增加嵌套要件或跨维度干扰项）后重审；
+3. 主观题：Blind Solver 的独立结论与核心规范路径覆盖标准答案关键点，且无致命事实缺失；
+4. 若任一条件不满足，将 `review_status` 置为 `rejected`，记录 `rejection_reasons`，退回 Author 修订后重跑 L1 与 L2。

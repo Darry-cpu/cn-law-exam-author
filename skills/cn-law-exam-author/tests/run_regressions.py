@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 from validate_exam import validate_batch
 from export_docx import export_student_docx, assert_student_docx_clean
 from docx import Document
+import subprocess
 
 
 def base_fixtures():
@@ -266,7 +267,93 @@ def main():
     q18["answer"] = []
     expect_fail("不定项选择题无正确项拦截", [q18], mats, evs, "不定项选择题必须有 1–4 个正确项")
 
-    print("\nALL 19 REGRESSION TESTS PASSED!")
+    # R19: Undergraduate course materials (course_syllabus / lecture_slides) + undergrad question types pass & export cleanly
+    m_ug = copy.deepcopy(mats) + [
+        {
+            "material_id": "MAT_UG_SYL", "source_type": "course_syllabus", "usage": "course_scope_lock",
+            "title": "民法学合同编本科教学大纲", "material_year": 2026, "verification_status": "verified",
+            "permissions": {"allow_tagging": True, "allow_external_model": True, "allow_citation": True, "allow_distribution": False},
+        },
+        {
+            "material_id": "MAT_UG_PPT", "source_type": "lecture_slides", "usage": "instructor_emphasis",
+            "title": "第6讲_保证与混合共同担保讲义PPT", "material_year": 2026, "verification_status": "verified",
+            "permissions": {"allow_tagging": True, "allow_external_model": True, "allow_citation": True, "allow_distribution": False},
+        },
+    ]
+    q_ug_term = {
+        "id": "UG01", "mode": "undergrad_final", "question_type": "term_definition",
+        "topic_id": "ug.civil.guarantee.term", "points": 5.0, "difficulty": "easy", "knowledge_hops": 1,
+        "legal_elements": ["保证合同", "书面要式"], "fact_variables": ["闭卷本科名词解释"],
+        "situation_dates": [{"event": "闭卷期末考核", "date": "2026-01-10"}], "knowledge_cutoff": "2026-06-01",
+        "controversy_status": "settled",
+        "material_refs": [
+            {"material_id": "MAT_UG_SYL", "usage": "course_scope_lock", "ref_location": "第6章"},
+            {"material_id": "MAT_UG_PPT", "usage": "instructor_emphasis", "ref_location": "slide 12"},
+        ],
+        "evidence_refs": ["EV_CC_685"],
+        "stem": "保证合同（名词解释）",
+        "answer": ["保证合同是指保证人与债权人约定，当债务人不履行到期债务或者发生当事人约定的情形时，保证人履行债务或者承担责任的书面从合同。"],
+        "reasoning": "依《民法典》第681条、第685条，紧扣定义、从属性与书面要式特征。",
+        "rubric": {
+            "framework": "属概念 + 核心特征 + 法律效果",
+            "book_policy": "closed_book",
+            "no_double_penalty_rule": "单题独立给分。",
+            "criteria": [
+                {"sub_question": "要点1", "issue": "定义与主体", "max_points": 3, "full_credit": "答出保证人与债权人约定代履行或担责", "partial_credit": "漏主体扣1分"},
+                {"sub_question": "要点2", "issue": "从属性与书面形式", "max_points": 2, "full_credit": "答出从合同与书面形式", "partial_credit": "仅答一项得1分"},
+            ],
+        },
+        "review_status": "l1_passed",
+    }
+    errs_ug, _ = validate_batch([q_ug_term], m_ug, evs)
+    assert not errs_ug, f"Undergrad term_definition failed: {errs_ug}"
+    with tempfile.TemporaryDirectory() as td:
+        out_docx = Path(td) / "ug_student.docx"
+        wl = {"student_paper_forbidden_keywords": ["参考答案", "标准答案", "正确答案", "evidence_refs"]}
+        export_student_docx([q_ug_term], {"title": "本科期末测试卷", "exam_conditions": {"book_policy": "closed_book", "duration_minutes": 90}}, wl, out_docx)
+        assert out_docx.exists()
+    print("  [OK] 本科专属素材（教学大纲/教师课件）与名词解释全链路校验＋白名单导出通过")
+
+    # R20: Undergraduate lecture_slides leaking into evidence_refs blocked
+    q_ug_bad = copy.deepcopy(q_ug_term)
+    q_ug_bad["evidence_refs"] = ["MAT_UG_PPT"]
+    expect_fail("本科教师课件混入证据链拦截", [q_ug_bad], m_ug, evs, "双链污染")
+
+    # R21: Fake hard difficulty tag with knowledge_hops=1 blocked
+    q_fake_hard = copy.deepcopy(q0)
+    q_fake_hard["difficulty"] = "hard"
+    q_fake_hard["knowledge_hops"] = 1
+    expect_fail("虚假标高难度（hard但仅1跳）拦截", [q_fake_hard], mats, evs, "难度标定不实")
+
+    # R22: Strict syllabus scope check blocks out-of-syllabus local/obscure statute
+    e_out = copy.deepcopy(evs) + [{
+        "evidence_id": "EV_OUT_LOCAL", "evidence_type": "statute", "issuing_authority": "某市人大",
+        "title": "某市养犬管理地方条例", "article_ref": "第5条", "promulgation_date": "2024-01-01",
+        "effective_date": "2024-05-01", "expiry_or_replaced_date": None, "status": "in_force",
+        "verified_at": "2026-12-25", "verification_method": "official_web_fetch", "verbatim_quote": True,
+        "source_url": "https://flk.npc.gov.cn/detail2.html?local_demo", "text_excerpt": "...",
+    }]
+    q_out = copy.deepcopy(q0)
+    q_out["evidence_refs"] = ["EV_OUT_LOCAL"]
+    errs_out, _ = validate_batch([q_out], mats, e_out, strict_syllabus=True)
+    assert errs_out and any("未匹配2026广义民商法大纲附录法规目录" in e for e in errs_out), f"Strict syllabus failed: {errs_out}"
+    print("  [OK] 严格大纲模式拦截超纲地方性法规")
+
+    # R23: Undergraduate --course-dir private index build + query round-trip
+    with tempfile.TemporaryDirectory() as td:
+        cdir = Path(td) / "course_docs"
+        cdir.mkdir()
+        (cdir / "民法学教学大纲.md").write_text("本学期合同编重点考查违约责任、情势变更与第三人利益合同，不考海商法与票据法。任课教师强调从请求权基础出发。", encoding="utf-8")
+        (cdir / "第5讲_情势变更课件笔记.txt").write_text("教师讲义重点：情势变更与商业风险的核心区别在于可预见性、可归责性与是否动摇合同基础，需对比不可抗力。", encoding="utf-8")
+        out_db = Path(td) / "course.sqlite"
+        skill_root = Path(__file__).resolve().parent.parent
+        r_b = subprocess.run([sys.executable, str(skill_root / "scripts" / "build_local_index.py"), "--course-dir", str(cdir), "--course-name", "民法合同编", "--out-db", str(out_db)], capture_output=True, text=True)
+        assert r_b.returncode == 0, f"Course index build failed: {r_b.stderr}"
+        r_q = subprocess.run([sys.executable, str(skill_root / "scripts" / "query_corpus.py"), "--private-index", str(out_db), "--course-only", "--keyword", "情势变更 商业风险"], capture_output=True, text=True)
+        assert r_q.returncode == 0 and "lecture_slides" in r_q.stdout, f"Course query failed: {r_q.stdout} {r_q.stderr}"
+    print("  [OK] 本科课程私有目录建库（--course-dir）与 --course-only 检索闭环通过")
+
+    print("\nALL 24 REGRESSION TESTS PASSED!")
     return 0
 
 

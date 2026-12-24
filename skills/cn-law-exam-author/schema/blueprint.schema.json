@@ -24,6 +24,16 @@
     "course_name": { "type": ["string", "null"] },
     "course_chapters": { "type": "array", "items": { "type": "string" } },
     "learning_objectives": { "type": "array", "items": { "type": "string" } },
+    "instructor_stance_notes": { "type": ["string", "null"], "description": "任课教师学派倾向、重点章节或指定教材立场（本科期末专用）" },
+    "difficulty_mix": {
+      "type": ["object", "null"],
+      "description": "法考默认推荐 easy:0.2, medium:0.5, hard:0.3",
+      "properties": {
+        "easy_ratio": { "type": "number", "minimum": 0, "maximum": 1 },
+        "medium_ratio": { "type": "number", "minimum": 0, "maximum": 1 },
+        "hard_ratio": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
     "topic_scope": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
     "knowledge_cutoff": { "type": "string", "description": "YYYY-MM-DD or explicit TBD_CONFIRM" },
     "question_plan": {
@@ -35,7 +45,17 @@
         "properties": {
           "question_type": {
             "type": "string",
-            "enum": ["single_choice", "multi_choice", "indefinite_choice", "case_analysis", "short_answer", "essay"]
+            "enum": [
+              "single_choice",
+              "multi_choice",
+              "indefinite_choice",
+              "term_definition",
+              "distinction",
+              "statute_commentary",
+              "short_answer",
+              "case_analysis",
+              "essay"
+            ]
           },
           "count": { "type": "integer", "minimum": 1 },
           "points_each": { "type": "number", "minimum": 0.5 }

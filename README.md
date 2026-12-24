@@ -12,12 +12,16 @@
 2. **法律、行政法规、司法解释 100% 真实可靠（零幻觉铁律）**
    - L1 代码门禁强制拦截“模型记忆默写法条（`model_memory`）”、拦截非逐字摘录、拦截泛官网首页敷衍链接；
    - 推荐接入 **北大法宝 MCP（`pkulaw-search`）**（逐字取条＋跨施行日历史沿革＋真实司法案例检索）或免费离线 **壹律法条（`china-law-search`）**。
-3. **贴近真题风格与争议口径＋真实案例优先改编**
+3. **贴近真题风格、难度配比与大纲范围双锁死＋真实案例优先改编**
    - 优先从最高法指导性案例、人民法院案例库参考案例、最高法公报与生效裁判脱敏浓缩改编（严禁编造假案号）；
+   - **法考真题难度分级硬门禁**：每题标注 `difficulty`（`easy / medium / hard`）与 `knowledge_hops`（推理跳数），默认按真题难度结构配比（`easy ≤ 20%`, `medium ~50%` 双跳嵌套, `hard ≥ 30%` 跨章综合），L1 拦截虚假标高难度并支持 `--strict-syllabus` 自动核查法规是否超出 2026 官方大纲附录范围，L2 盲审同步对难度打分并打回“一眼秒杀”的直白法条复述题；
    - 三档争议处理（司法定调口径对齐 / 真题“观点展示”显式前提 / 开放争议拦截）。
-4. **38 题+大卷支持（如 20 单选＋10 多选＋5 不定项＋3 案例）**
+4. **法学本科课程深度个性化适配（全题型＋教师课件私有建库）**
+   - 完整支持本科期末高频全部 **9 类题型**：单选、多选、不定项、**名词解释、概念辨析题、法条评析题、简答题、案例分析题、论述题**；
+   - 支持法学院教师/学生用 `--course-dir` 一键导入自己的**课程教学大纲、PPT 课件 PDF、指定教材章节或往届本校期末卷（PDF / DOCX / MD / TXT）**，生成课程专属私有 SQLite 索引并严格锁定任课教师重点与学派倾向，绝不照搬法考大纲。
+5. **38 题+大卷支持（如 20 单选＋10 多选＋5 不定项＋3 案例）**
    - 采用“全卷考点矩阵 → 批量拉法源与真案 → 按题型分块生成 → 全卷统一 L1 校验 → 多子 Agent 并行盲审 → 一键整卷导出三类 Word”。
-5. **三类独立 Word 交付件 + 防泄题断言**
+6. **三类独立 Word 交付件 + 防泄题断言**
    - 严格按白名单独立生成 `01_学生卷.docx`、`02_教师答案与评分表.docx`、`03_内部审校记录.docx`；
    - 导出后自动清除学生卷元数据/批注/修订/隐藏文本并扫描禁词，彻底杜绝泄题。
 
@@ -56,7 +60,9 @@ python skills/cn-law-exam-author/scripts/doctor.py
 
 ---
 
-## 进阶：挂载本地个人学习用 PDF（可选）
+## 进阶：挂载本地个人资料（法考 PDF 或本科课程课件，均可选）
+
+### 场景 A：挂载本地法考指导书与历年真题 PDF
 
 如果你本地保存有个人学习用的 2026 指导用书或历年真题 PDF，可将其放在**本仓库之外的工作区**，运行一条命令建轻量 SQLite 索引（约 5 MB）：
 
@@ -68,11 +74,28 @@ python skills/cn-law-exam-author/scripts/build_local_index.py \
   --out-db /path/to/workspace/index/civil_commercial_private.sqlite
 ```
 
-然后设置环境变量 `CN_LAW_PRIVATE_INDEX=/path/to/workspace/index/civil_commercial_private.sqlite`，`query_corpus.py` 会自动融合内置开源骨架与你的本地私有索引。
+### 场景 B：法学本科教师/学生挂载本校课程资料（无需任何法考 PDF！）
+
+把任课教师的课程大纲、PPT 转 PDF 讲义、教材章节或往届本校期末试卷（支持 `.pdf` / `.docx` / `.md` / `.txt`）放进一个本地目录，运行：
+
+```bash
+python skills/cn-law-exam-author/scripts/build_local_index.py \
+  --course-dir /path/to/your/course-materials \
+  --course-name "民法学（合同编）" \
+  --out-db /path/to/workspace/index/course_private.sqlite
+```
+
+检索时加上 `--course-only` 即可纯按本课程讲义与大纲范围出题（支持名词解释、概念辨析、法条评析、简答、案例、论述）：
+
+```bash
+python skills/cn-law-exam-author/scripts/query_corpus.py \
+  --private-index /path/to/workspace/index/course_private.sqlite \
+  --course-only --keyword "情势变更 违约责任"
+```
 
 ---
 
-## 运行自动化回归测试（19 项门禁用例）
+## 运行自动化回归测试（24 项门禁用例）
 
 ```bash
 python skills/cn-law-exam-author/tests/run_regressions.py

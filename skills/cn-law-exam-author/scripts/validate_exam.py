@@ -45,8 +45,44 @@ ALLOWED_MATERIAL_USAGES = {
     "recalled_past_exam": {"style_calibration"},
     "institution_mock": {"style_calibration", "reference_only"},
     "original_mock": {"style_calibration", "reference_only"},
+    "course_syllabus": {"course_scope_lock", "scope_lock"},
+    "lecture_slides": {"instructor_emphasis", "knowledge_structure"},
+    "textbook_chapter": {"knowledge_structure"},
+    "past_course_exam": {"course_style_calibration", "style_calibration"},
     "unknown": set(),  # Forbidden from generation
 }
+
+SUBJECTIVE_TYPES = {
+    "term_definition",
+    "distinction",
+    "statute_commentary",
+    "short_answer",
+    "case_analysis",
+    "essay",
+}
+
+OBJECTIVE_TYPES = {"single_choice", "multi_choice", "indefinite_choice"}
+
+
+def normalize_law_title(title: str) -> str:
+    t = re.sub(r"[（(][^（）()]{2,20}(?:修订|修正|通过|试行|发布)[^（）()]*[）)]", "", title)
+    t = t.replace("（", "(").replace("）", ")").replace("《", "").replace("》", "").replace("〈", "").replace("〉", "")
+    return re.sub(r"\s+", "", t).strip()
+
+
+def load_syllabus_statute_titles() -> Set[str]:
+    syl_path = Path(__file__).resolve().parent.parent / "knowledge" / "civil_commercial_syllabus_2026.json"
+    if not syl_path.exists():
+        return set()
+    try:
+        data = json.loads(syl_path.read_text(encoding="utf-8"))
+        titles: Set[str] = set()
+        for s in data.get("subjects", []):
+            for st in s.get("appendix_statutes", []):
+                titles.add(normalize_law_title(st.get("title", "")))
+        return titles
+    except Exception:
+        return set()
 
 BINDING_EVIDENCE_TYPES = {
     "statute",
@@ -103,12 +139,15 @@ def validate_batch(
     evidence: List[Dict[str, Any]],
     blueprint: Dict[str, Any] = None,
     strict_similarity: float = 0.65,
+    strict_syllabus: bool = False,
 ) -> Tuple[List[str], List[str]]:
     errors: List[str] = []
     warnings: List[str] = []
 
     mat_map = {m["material_id"]: m for m in materials}
     ev_map = {e["evidence_id"]: e for e in evidence}
+    syllabus_statutes = load_syllabus_statute_titles()
+    bar_obj_difficulties: List[str] = []
 
     # Check materials themselves for 2018+ official past exam mislabeling
     for m in materials:
@@ -191,6 +230,19 @@ def validate_batch(
             if not (ca.get("adaptation_notes") or "").strip():
                 errors.append(f"[{qid}] 宣称改编自真实案例（real_case_adapted）但缺少 adaptation_notes 改编与复核说明")
 
+        # 2c. Difficulty & knowledge_hops consistency check (prevent fake hard tags)
+        diff = q.get("difficulty")
+        hops = q.get("knowledge_hops")
+        if diff == "hard":
+            if (hops is not None and hops < 2) or len(q.get("legal_elements", [])) < 2:
+                errors.append(
+                    f"[{qid}] 难度标定不实：标记为 hard 的题目须至少包含 2 跳推理（knowledge_hops >= 2）且不少于 2 个要件"
+                )
+        elif diff == "medium" and hops is not None and hops < 2 and mode == "bar_exam_mock":
+            warnings.append(f"[{qid}] 法考 medium 题建议至少 2 跳推理（当前 knowledge_hops={hops}），防滑向单点送分题")
+        if mode == "bar_exam_mock" and qtype in OBJECTIVE_TYPES and diff:
+            bar_obj_difficulties.append(diff)
+
         # 3. Material refs validation
         for mref in q.get("material_refs", []):
             mid = mref.get("material_id")
@@ -255,6 +307,18 @@ def validate_batch(
             errors.append(
                 f"[{qid}] 证据层级不足：evidence_refs 必须包含至少一条有效法条/司法解释/指导性案例，不能仅凭普通案例或摘要"
             )
+
+        # 4b. Syllabus appendix scope check for bar_exam_mock (broad Civil/Commercial 2026 syllabus)
+        if mode == "bar_exam_mock" and syllabus_statutes:
+            for ev in resolved_evs:
+                if ev.get("status") == "in_force" and ev.get("evidence_type") in {"statute", "judicial_interpretation", "administrative_regulation"}:
+                    nt = normalize_law_title(ev.get("title", ""))
+                    if nt and not any(nt in st or st in nt for st in syllabus_statutes):
+                        msg = f"[{qid}] 法规范围核查：{ev['title']} 未匹配2026广义民商法大纲附录法规目录，请确认是否超纲或属其他学科"
+                        if strict_syllabus:
+                            errors.append(msg)
+                        else:
+                            warnings.append(msg)
 
         # 5. Three-time-field validation
         kc = q["knowledge_cutoff"]
@@ -330,7 +394,7 @@ def validate_batch(
                 for o in opts:
                     if not (o.get("rationale") or "").strip():
                         errors.append(f"[{qid}] 选项 {o.get('key')} 缺少逐项解析 rationale")
-        elif qtype in {"case_analysis", "short_answer", "essay"}:
+        elif qtype in SUBJECTIVE_TYPES:
             rubric = q.get("rubric")
             if not rubric:
                 errors.append(f"[{qid}] 主观题缺少评分表 rubric")
@@ -370,6 +434,14 @@ def validate_batch(
         else:
             fingerprints[fp] = qid
 
+    # Batch-level difficulty mix warning for large bar exam objective batches
+    if len(bar_obj_difficulties) >= 10:
+        easy_ratio = bar_obj_difficulties.count("easy") / len(bar_obj_difficulties)
+        if easy_ratio > 0.35:
+            warnings.append(
+                f"[DIFFICULTY_MIX] 法考客观题 easy 占比过高 ({easy_ratio:.0%} > 35%)，建议按真题标准控制在 20% 以内并增加双跳/跨章嵌套题"
+            )
+
     # Blueprint alignment check if provided
     if blueprint:
         bp_total = float(blueprint.get("exam_conditions", {}).get("total_points", 0))
@@ -387,6 +459,7 @@ def main() -> int:
     parser.add_argument("--evidence", required=True)
     parser.add_argument("--blueprint", required=False)
     parser.add_argument("--similarity", type=float, default=0.65)
+    parser.add_argument("--strict-syllabus", action="store_true", help="Upgrade out-of-syllabus statute warnings to hard errors")
     args = parser.parse_args()
 
     questions = json.loads(Path(args.questions).read_text(encoding="utf-8"))
@@ -401,7 +474,7 @@ def main() -> int:
     if isinstance(evidence, dict) and "evidence" in evidence:
         evidence = evidence["evidence"]
 
-    errors, warnings = validate_batch(questions, materials, evidence, blueprint, args.similarity)
+    errors, warnings = validate_batch(questions, materials, evidence, blueprint, args.similarity, args.strict_syllabus)
 
     for w in warnings:
         print("WARNING:", w)

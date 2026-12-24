@@ -11,6 +11,10 @@
 | `recalled_past_exam` | `style_calibration` | **严禁** | 2018–2025 回忆版严禁标为官方题；整理者解析不代表现行法 |
 | `institution_mock` / `original_mock` | `style_calibration` / `reference_only` | **严禁** | 严禁复刻；只换人名/金额/场景退回 |
 | `unknown` | `reference_only` | **严禁** | 权限或出处不明，不得进入生成流程 |
+| `course_syllabus`（本科教学大纲） | `course_scope_lock` / `scope_lock` | **严禁** | 锁定本科课程章节边界，不得超章节命题 |
+| `lecture_slides`（教师课件讲义） | `instructor_emphasis` / `knowledge_structure` | **严禁** | 对齐任课教师重点与学派立场，现行法结论仍须法源核验 |
+| `textbook_chapter`（本科指定教材） | `knowledge_structure` | **严禁** | 梳理本科体系与概念定义，不可替代现行有效法源 |
+| `past_course_exam`（往届本科期末卷） | `course_style_calibration` / `style_calibration` | **严禁** | 校准本校期末题型、难度与设问习惯，严禁原题复刻 |
 
 ## 2. 跨年度使用红线
 

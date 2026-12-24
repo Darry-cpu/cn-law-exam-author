@@ -25,9 +25,21 @@
     "mode": { "type": "string", "enum": ["bar_exam_mock", "undergrad_final"] },
     "question_type": {
       "type": "string",
-      "enum": ["single_choice", "multi_choice", "indefinite_choice", "case_analysis", "short_answer", "essay"]
+      "enum": [
+        "single_choice",
+        "multi_choice",
+        "indefinite_choice",
+        "term_definition",
+        "distinction",
+        "statute_commentary",
+        "short_answer",
+        "case_analysis",
+        "essay"
+      ]
     },
     "label": { "type": "string" },
+    "difficulty": { "type": ["string", "null"], "enum": ["easy", "medium", "hard", null] },
+    "knowledge_hops": { "type": ["integer", "null"], "minimum": 1, "maximum": 5, "description": "解题所需法理推理跳数：1=单点直判，2=双层嵌套，3+=跨章综合" },
     "topic_id": { "type": "string" },
     "points": { "type": "number", "minimum": 0.5 },
     "target_year": { "type": ["integer", "null"] },
@@ -120,6 +132,8 @@
       "properties": {
         "solver_answer": { "type": "array", "items": { "type": "string" } },
         "matched": { "type": "boolean" },
+        "difficulty_rating": { "type": ["integer", "null"], "minimum": 1, "maximum": 5 },
+        "is_trivial_statute_recital": { "type": ["boolean", "null"] },
         "notes": { "type": "string" }
       }
     },

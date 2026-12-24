@@ -117,32 +117,35 @@ def search_builtin_knowledge(keyword: str, subject: Optional[str]) -> Dict[str, 
     return result
 
 
-def search_private_db(db_path: Path, keyword: str, subject: Optional[str], limit: int) -> Dict[str, Any]:
+def search_private_db(db_path: Path, keyword: str, subject: Optional[str], limit: int, course_only: bool = False) -> Dict[str, Any]:
     conn = sqlite3.connect(str(db_path))
     cur = conn.cursor()
     kws = [k.strip() for k in keyword.replace("，", " ").replace(",", " ").split() if k.strip()]
 
     nsub = norm_subject(subject)
     # 1. Nine-volume TOC hits
-    toc_rows = cur.execute("SELECT subject, pdf_filename, pdf_offset, chapter_title, book_start_page, book_end_page FROM nine_vol_toc").fetchall()
     toc_hits = []
-    for r in toc_rows:
-        if nsub and nsub != r[0]:
-            continue
-        if any(k in r[3] for k in kws) or not kws:
-            toc_hits.append({
-                "subject": r[0],
-                "pdf_filename": r[1],
-                "chapter": r[3],
-                "book_pages": f"{r[4]}-{r[5]}",
-                "pdf_pages": f"{r[4] + r[2]}-{r[5] + r[2]}",
-            })
+    if not course_only:
+        toc_rows = cur.execute("SELECT subject, pdf_filename, pdf_offset, chapter_title, book_start_page, book_end_page FROM nine_vol_toc").fetchall()
+        for r in toc_rows:
+            if nsub and nsub != r[0]:
+                continue
+            if any(k in r[3] for k in kws) or not kws:
+                toc_hits.append({
+                    "subject": r[0],
+                    "pdf_filename": r[1],
+                    "chapter": r[3],
+                    "book_pages": f"{r[4]}-{r[5]}",
+                    "pdf_pages": f"{r[4] + r[2]}-{r[5] + r[2]}",
+                })
 
     # 2. LIKE-based substring search (reliable for Chinese CJK without external tokenizer)
     where_clauses = []
     params: List[Any] = []
-    if nsub:
-        where_clauses.append("(subject = ? OR subject = 'civil_commercial')")
+    if course_only:
+        where_clauses.append("doc_group = 'course_material'")
+    elif nsub:
+        where_clauses.append("(subject = ? OR subject = 'civil_commercial' OR doc_group = 'course_material')")
         params.append(nsub)
 
     if kws:
@@ -153,12 +156,13 @@ def search_private_db(db_path: Path, keyword: str, subject: Optional[str], limit
 
     where_sql = " WHERE " + " AND ".join(where_clauses) if where_clauses else ""
     rows = cur.execute(
-        f"SELECT doc_group, source_type, year, subject, title, page_ref, source_file, content FROM docs {where_sql} LIMIT 80",
+        f"SELECT doc_group, source_type, year, subject, title, page_ref, source_file, content FROM docs {where_sql} LIMIT 100",
         params,
     ).fetchall()
 
     scored_cases = []
     scored_past = []
+    scored_course = []
     for r in rows:
         score = sum((r[4] + r[7]).count(k) for k in kws) if kws else 1
         item = {
@@ -173,16 +177,20 @@ def search_private_db(db_path: Path, keyword: str, subject: Optional[str], limit
         }
         if r[0] == "case_guide":
             scored_cases.append(item)
+        elif r[0] == "course_material":
+            scored_course.append(item)
         else:
             scored_past.append(item)
 
     scored_cases.sort(key=lambda x: -x["score"])
     scored_past.sort(key=lambda x: (-x["year"], -x["score"]))
+    scored_course.sort(key=lambda x: -x["score"])
     conn.close()
 
     return {
         "private_index_active": True,
         "private_db": str(db_path),
+        "course_material_hits": scored_course[:limit],
         "nine_vol_toc_hits": toc_hits[:6],
         "case_guide_hits": scored_cases[:limit],
         "past_exam_hits": scored_past[:limit],
@@ -233,6 +241,7 @@ def main() -> int:
     parser.add_argument("--subject", default=None, help="Filter subject: civil/民法 or commercial/商法")
     parser.add_argument("--limit", type=int, default=4, help="Max hits per private category")
     parser.add_argument("--private-index", default=None, help="Optional path to local private SQLite index")
+    parser.add_argument("--course-only", action="store_true", help="Only return undergrad course materials from private index (skip bar exam guides)")
     parser.add_argument("--slice-chapter", default=None, help="Optional: slice scanned Nine-Volume chapter pages to a small PDF")
     parser.add_argument("--slice-out", default="nine_vol_slice.pdf", help="Output path when using --slice-chapter")
     parser.add_argument("--max-slice-pages", type=int, default=8)
@@ -247,12 +256,12 @@ def main() -> int:
         return slice_nine_vol(priv_db, args.slice_chapter, Path(args.slice_out), args.max_slice_pages)
 
     output: Dict[str, Any] = {
-        "mode": "builtin_plus_private" if priv_db else "builtin_open_source_only",
-        "query": {"keyword": args.keyword, "subject": args.subject},
-        "builtin_knowledge": search_builtin_knowledge(args.keyword, args.subject),
+        "mode": "course_private_only" if (args.course_only and priv_db) else ("builtin_plus_private" if priv_db else "builtin_open_source_only"),
+        "query": {"keyword": args.keyword, "subject": args.subject, "course_only": args.course_only},
+        "builtin_knowledge": {} if args.course_only else search_builtin_knowledge(args.keyword, args.subject),
     }
     if priv_db:
-        output["private_corpus"] = search_private_db(priv_db, args.keyword, args.subject, args.limit)
+        output["private_corpus"] = search_private_db(priv_db, args.keyword, args.subject, args.limit, args.course_only)
     else:
         output["private_corpus"] = {
             "private_index_active": False,

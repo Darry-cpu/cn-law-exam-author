@@ -19,8 +19,12 @@ from typing import List, Tuple
 try:
     from pypdf import PdfReader
 except ImportError:
-    print("ERROR: pypdf is required to build a local PDF index. Install via: pip install pypdf", file=sys.stderr)
-    sys.exit(1)
+    PdfReader = None
+
+try:
+    from docx import Document as DocxDocument
+except ImportError:
+    DocxDocument = None
 
 
 # Verified 2026 Nine-Volume Civil (offset +14) & Commercial (offset +12) chapter page maps
@@ -128,6 +132,9 @@ def init_db(db_path: Path) -> sqlite3.Connection:
 
 
 def index_case_guide_vol2(conn: sqlite3.Connection, guides_dir: Path) -> int:
+    if PdfReader is None:
+        print("  [SKIP] 未安装 pypdf，跳过 PDF 案例书建库")
+        return 0
     candidates = list(guides_dir.rglob("*案例分析指导用书下册*.pdf"))
     if not candidates:
         print("  [SKIP] 未找到 2026 案例分析指导用书下册 PDF")
@@ -166,8 +173,8 @@ def index_case_guide_vol2(conn: sqlite3.Connection, guides_dir: Path) -> int:
 
 
 def index_past_exams(conn: sqlite3.Connection, past_dir: Path) -> int:
-    if not past_dir.exists():
-        print("  [SKIP] 未找到历年真题目录")
+    if PdfReader is None or not past_dir.exists():
+        print("  [SKIP] 未找到历年真题目录或未安装 pypdf")
         return 0
     cur = conn.cursor()
     count = 0
@@ -214,38 +221,104 @@ def index_past_exams(conn: sqlite3.Connection, past_dir: Path) -> int:
     return count
 
 
+def classify_course_file(name: str) -> str:
+    low = name.lower()
+    if any(k in low for k in ("大纲", "syllabus", "教学计划", "考核")):
+        return "course_syllabus"
+    if any(k in low for k in ("课件", "讲义", "笔记", "ppt", "slide", "lecture")):
+        return "lecture_slides"
+    if any(k in low for k in ("期末", "试卷", "试题", "真题", "exam", "test", "quiz")):
+        return "past_course_exam"
+    return "textbook_chapter"
+
+
+def index_course_materials(conn: sqlite3.Connection, course_dir: Path, course_name: str) -> int:
+    if not course_dir.exists():
+        print(f"  [SKIP] 未找到本科课程资料目录: {course_dir}")
+        return 0
+    cur = conn.cursor()
+    count = 0
+    for fpath in sorted(course_dir.rglob("*")):
+        if not fpath.is_file():
+            continue
+        ext = fpath.suffix.lower()
+        stype = classify_course_file(fpath.name)
+        chunks: List[Tuple[str, str]] = []
+        if ext in (".md", ".txt"):
+            txt = fpath.read_text(encoding="utf-8", errors="ignore").strip()
+            for i in range(0, len(txt), 1800):
+                part = txt[i : i + 1800].strip()
+                if len(part) >= 50:
+                    chunks.append((f"chunk {i // 1800 + 1}", part))
+        elif ext == ".docx" and DocxDocument is not None:
+            doc = DocxDocument(str(fpath))
+            full = "\n".join(p.text.strip() for p in doc.paragraphs if p.text.strip())
+            for i in range(0, len(full), 1800):
+                part = full[i : i + 1800].strip()
+                if len(part) >= 50:
+                    chunks.append((f"section {i // 1800 + 1}", part))
+        elif ext == ".pdf" and PdfReader is not None:
+            try:
+                reader = PdfReader(str(fpath))
+                for start in range(1, len(reader.pages) + 1, 3):
+                    end = min(start + 2, len(reader.pages))
+                    txt = "\n".join((reader.pages[p - 1].extract_text() or "").strip() for p in range(start, end + 1)).strip()
+                    if len(txt) >= 50:
+                        chunks.append((f"p{start}-{end}", txt))
+            except Exception:
+                continue
+        for pref, content in chunks:
+            cur.execute(
+                "INSERT INTO docs (doc_group, source_type, year, subject, title, page_ref, source_file, content) VALUES (?,?,?,?,?,?,?,?)",
+                ("course_material", stype, 2026, course_name, f"{course_name}｜{fpath.stem}", pref, fpath.name, content),
+            )
+            count += 1
+    conn.commit()
+    print(f"  [OK] 本科课程资料（{course_name}）入库 {count} 个切片（支持 PDF/DOCX/MD/TXT）")
+    return count
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Build local private Civil & Commercial SQLite FTS5 index")
-    parser.add_argument("--guides-dir", required=True, help="Directory containing 2026 official guide PDFs")
-    parser.add_argument("--past-exams-dir", required=True, help="Directory containing deduplicated past exam PDFs")
+    parser = argparse.ArgumentParser(description="Build local private SQLite FTS5 index (Bar Exam &/or Undergraduate Course)")
+    parser.add_argument("--guides-dir", default=None, help="Optional: directory containing 2026 official guide PDFs")
+    parser.add_argument("--past-exams-dir", default=None, help="Optional: directory containing deduplicated past exam PDFs")
+    parser.add_argument("--course-dir", default=None, help="Optional: directory containing undergrad course syllabus/slides/textbook/past exams (PDF/DOCX/MD/TXT)")
+    parser.add_argument("--course-name", default="undergrad_course", help="Course label when indexing --course-dir")
     parser.add_argument("--out-db", required=True, help="Output SQLite file path (keep outside GitHub repo!)")
     args = parser.parse_args()
+
+    if not any([args.guides_dir, args.past_exams_dir, args.course_dir]):
+        print("ERROR: 请至少指定 --guides-dir、--past-exams-dir 或 --course-dir 之一", file=sys.stderr)
+        return 1
 
     out_db = Path(args.out_db)
     conn = init_db(out_db)
     cur = conn.cursor()
 
-    # 1. Store metadata & Nine-Volume TOC map
-    cur.execute("INSERT INTO meta VALUES (?, ?)", ("guides_dir", str(Path(args.guides_dir).resolve())))
-    cur.execute("INSERT INTO meta VALUES (?, ?)", ("domain", "civil_and_commercial_law"))
-    cur.executemany(
-        "INSERT INTO nine_vol_toc (subject, pdf_filename, pdf_offset, chapter_title, book_start_page, book_end_page) VALUES (?,?,?,?,?,?)",
-        NINE_VOL_TOC,
-    )
-    conn.commit()
-    print(f"  [OK] 九大本（民法＋商法）章节页码映射表入库 {len(NINE_VOL_TOC)} 章")
+    c1 = c2 = c3 = 0
+    if args.guides_dir:
+        cur.execute("INSERT INTO meta VALUES (?, ?)", ("guides_dir", str(Path(args.guides_dir).resolve())))
+        cur.executemany(
+            "INSERT INTO nine_vol_toc (subject, pdf_filename, pdf_offset, chapter_title, book_start_page, book_end_page) VALUES (?,?,?,?,?,?)",
+            NINE_VOL_TOC,
+        )
+        conn.commit()
+        print(f"  [OK] 九大本（广义民商法6科）章节页码映射表入库 {len(NINE_VOL_TOC)} 章")
+        c1 = index_case_guide_vol2(conn, Path(args.guides_dir))
 
-    # 2. Index Case Guide Vol 2 + Past Exams
-    c1 = index_case_guide_vol2(conn, Path(args.guides_dir))
-    c2 = index_past_exams(conn, Path(args.past_exams_dir))
+    if args.past_exams_dir:
+        c2 = index_past_exams(conn, Path(args.past_exams_dir))
 
-    # 3. Populate FTS5
+    if args.course_dir:
+        cur.execute("INSERT INTO meta VALUES (?, ?)", ("course_name", args.course_name))
+        c3 = index_course_materials(conn, Path(args.course_dir), args.course_name)
+
     cur.execute("INSERT INTO docs_fts(rowid, title, content) SELECT id, title, content FROM docs")
     conn.commit()
     conn.close()
 
     size_mb = out_db.stat().st_size / (1024 * 1024)
-    print(f"\nDONE: Built private index {out_db} ({size_mb:.2f} MB) | case_guide={c1}, past_exam_pages={c2}")
+    print(f"\nDONE: Built private index {out_db} ({size_mb:.2f} MB) | case_guide={c1}, past_exam_pages={c2}, course_chunks={c3}")
     return 0
 
 
