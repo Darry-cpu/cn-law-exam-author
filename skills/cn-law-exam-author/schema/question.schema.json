@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "QuestionItem",
+  "type": "object",
+  "required": [
+    "id",
+    "mode",
+    "question_type",
+    "topic_id",
+    "points",
+    "legal_elements",
+    "fact_variables",
+    "situation_dates",
+    "knowledge_cutoff",
+    "controversy_status",
+    "material_refs",
+    "evidence_refs",
+    "stem",
+    "answer",
+    "reasoning",
+    "review_status"
+  ],
+  "properties": {
+    "id": { "type": "string" },
+    "mode": { "type": "string", "enum": ["bar_exam_mock", "undergrad_final"] },
+    "question_type": {
+      "type": "string",
+      "enum": ["single_choice", "multi_choice", "indefinite_choice", "case_analysis", "short_answer", "essay"]
+    },
+    "label": { "type": "string" },
+    "topic_id": { "type": "string" },
+    "points": { "type": "number", "minimum": 0.5 },
+    "target_year": { "type": ["integer", "null"] },
+    "baseline_year": { "type": ["integer", "null"] },
+    "is_preresearch": { "type": "boolean", "default": false },
+    "legal_elements": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+    "fact_variables": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+    "situation_dates": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["event", "date"],
+        "properties": {
+          "event": { "type": "string" },
+          "date": { "type": "string" }
+        }
+      }
+    },
+    "knowledge_cutoff": { "type": "string" },
+    "controversy_status": { "type": "string", "enum": ["settled", "minor_debate", "viewpoint_showcase", "active_controversy"] },
+    "viewpoint_alignment": { "type": ["string", "null"] },
+    "case_adaptation": {
+      "type": ["object", "null"],
+      "properties": {
+        "adaptation_mode": { "type": "string", "enum": ["real_case_adapted", "synthetic_fallback"] },
+        "real_case_source": { "type": ["string", "null"] },
+        "original_decision_date": { "type": ["string", "null"] },
+        "adaptation_notes": { "type": "string" }
+      }
+    },
+    "material_refs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["material_id", "usage", "ref_location"],
+        "properties": {
+          "material_id": { "type": "string" },
+          "usage": { "type": "string" },
+          "ref_location": { "type": "string" },
+          "rewrite_note": { "type": "string" }
+        }
+      }
+    },
+    "evidence_refs": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+    "stem": { "type": "string" },
+    "case_group_id": { "type": ["string", "null"] },
+    "shared_stem": { "type": ["string", "null"] },
+    "sub_questions": { "type": "array", "items": { "type": "string" } },
+    "options": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["key", "text", "is_correct", "rationale"],
+        "properties": {
+          "key": { "type": "string" },
+          "text": { "type": "string" },
+          "is_correct": { "type": "boolean" },
+          "rationale": { "type": "string" }
+        }
+      }
+    },
+    "answer": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+    "reasoning": { "type": "string" },
+    "rubric": {
+      "type": ["object", "null"],
+      "properties": {
+        "framework": { "type": "string" },
+        "book_policy": { "type": "string" },
+        "no_double_penalty_rule": { "type": "string" },
+        "criteria": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["sub_question", "issue", "max_points", "full_credit", "partial_credit"],
+            "properties": {
+              "sub_question": { "type": "string" },
+              "issue": { "type": "string" },
+              "max_points": { "type": "number" },
+              "full_credit": { "type": "string" },
+              "partial_credit": { "type": "string" },
+              "alternative_arguments": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "blind_review": {
+      "type": ["object", "null"],
+      "properties": {
+        "solver_answer": { "type": "array", "items": { "type": "string" } },
+        "matched": { "type": "boolean" },
+        "notes": { "type": "string" }
+      }
+    },
+    "review_status": { "type": "string", "enum": ["draft", "l1_passed", "l2_blind_passed", "l3_human_approved", "rejected"] },
+    "rejection_reasons": { "type": "array", "items": { "type": "string" } }
+  }
+}

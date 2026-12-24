@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MaterialRecord",
+  "type": "object",
+  "required": [
+    "material_id",
+    "source_type",
+    "usage",
+    "title",
+    "material_year",
+    "verification_status",
+    "permissions"
+  ],
+  "properties": {
+    "material_id": { "type": "string" },
+    "source_type": {
+      "type": "string",
+      "enum": [
+        "syllabus",
+        "prep_core",
+        "prep_case_guide",
+        "official_past_exam",
+        "recalled_past_exam",
+        "institution_mock",
+        "original_mock",
+        "unknown"
+      ]
+    },
+    "usage": {
+      "type": "string",
+      "enum": ["scope_lock", "knowledge_structure", "case_design", "style_calibration", "reference_only"]
+    },
+    "title": { "type": "string" },
+    "volume": { "type": ["string", "null"] },
+    "material_year": { "type": "integer" },
+    "edition": { "type": ["string", "null"] },
+    "publisher": { "type": ["string", "null"] },
+    "isbn": { "type": ["string", "null"] },
+    "location": { "type": "string" },
+    "pages_total": { "type": ["integer", "null"] },
+    "verification_status": { "type": "string", "enum": ["verified", "partial", "unverified"] },
+    "permissions": {
+      "type": "object",
+      "required": ["allow_tagging", "allow_external_model", "allow_citation", "allow_distribution"],
+      "properties": {
+        "allow_tagging": { "type": "boolean" },
+        "allow_external_model": { "type": "boolean" },
+        "allow_citation": { "type": "boolean" },
+        "allow_distribution": { "type": "boolean" }
+      }
+    },
+    "notes": { "type": "string" }
+  }
+}

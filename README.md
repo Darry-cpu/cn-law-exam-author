@@ -1,0 +1,85 @@
+# cn-law-exam-author｜中国法考模拟与法学本科期末命题 Skill
+
+一个面向 **AI Coding / Agent 客户端**（Antigravity、Claude Code、Codex、Cursor 等）的轻量、工程化中国法学命题 Skill：支持**法考原创专项模拟**（单选/多选/不定项/案例分析，支持 38 题+大卷分块并行出题）与**法学本科期末试卷**（闭卷/开卷、IRAC/请求权基础评分表），自带 **L1 确定性代码门禁 + L2 独立子 Agent 盲审 + 学生卷白名单防泄题 Word 导出**。
+
+---
+
+## 核心特性
+
+1. **开箱即用（小白零配置也能出高质广义民商法题）**
+   - 内置 `knowledge/` 开源知识骨架，覆盖 **2026 年司法部官方大纲广义民商法 6 科**（**民法、商法、知识产权法、经济法、环境资源法、劳动与社会保障法**，共 58 章、256 节、93 件附属法律法规目录）及高频命题 DNA（陷阱库、事实变量开关、复合案例模式与常见辅导书勘误警示）。
+   - 不含任何受版权保护的商业辅导书或真题原文，完全合规开源；如果你本地有自己的学习用 PDF，也可用内置 `scripts/build_local_index.py` 一键建本地私有 SQLite 索引进一步增强检索与查重。
+2. **法律、行政法规、司法解释 100% 真实可靠（零幻觉铁律）**
+   - L1 代码门禁强制拦截“模型记忆默写法条（`model_memory`）”、拦截非逐字摘录、拦截泛官网首页敷衍链接；
+   - 推荐接入 **北大法宝 MCP（`pkulaw-search`）**（逐字取条＋跨施行日历史沿革＋真实司法案例检索）或免费离线 **壹律法条（`china-law-search`）**。
+3. **贴近真题风格与争议口径＋真实案例优先改编**
+   - 优先从最高法指导性案例、人民法院案例库参考案例、最高法公报与生效裁判脱敏浓缩改编（严禁编造假案号）；
+   - 三档争议处理（司法定调口径对齐 / 真题“观点展示”显式前提 / 开放争议拦截）。
+4. **38 题+大卷支持（如 20 单选＋10 多选＋5 不定项＋3 案例）**
+   - 采用“全卷考点矩阵 → 批量拉法源与真案 → 按题型分块生成 → 全卷统一 L1 校验 → 多子 Agent 并行盲审 → 一键整卷导出三类 Word”。
+5. **三类独立 Word 交付件 + 防泄题断言**
+   - 严格按白名单独立生成 `01_学生卷.docx`、`02_教师答案与评分表.docx`、`03_内部审校记录.docx`；
+   - 导出后自动清除学生卷元数据/批注/修订/隐藏文本并扫描禁词，彻底杜绝泄题。
+
+---
+
+## 3 分钟快速上手（小白指南）
+
+### 第一步：安装 Skill
+
+将本仓库中的 `skills/cn-law-exam-author` 目录复制到你的 Agent 全局 skills 目录即可：
+- **Antigravity**：`~/.gemini/config/skills/cn-law-exam-author`
+- **通用 Agent 目录**：`~/.agents/skills/cn-law-exam-author`
+
+### 第二步：安装导出依赖并运行一键体检
+
+校验器、语料检索均只需 **Python 3.9+ 标准库**（零额外依赖）；仅导出 `.docx` Word 试卷需要安装 `python-docx`：
+
+```bash
+pip install python-docx
+python skills/cn-law-exam-author/scripts/doctor.py
+```
+
+看到 `体检结论: READY（可立即出题）` 即表示就绪！
+
+### 第三步：选择你的法源核验通道（三选一）
+
+为保证所涉法律、行政法规、司法解释 100% 真实可靠，建议任选一种方式接通实时法源：
+1. **推荐（轻便＋支持真实司法案例）**：在你的 Agent `mcp_config.json` 中配置北大法宝 MCP（`pkulaw-search`），填入你自己的 Token（**切勿提交到公开仓库**）。
+2. **免费零成本离线法典**：克隆开源项目 [tlgzs/china-law-search](https://github.com/tlgzs/china-law-search)（国家法律法规数据库离线 SQLite MCP）。
+3. **手工补证**：从国家法律法规数据库（`flk.npc.gov.cn`）或最高法官网（`court.gov.cn`）复制逐字原文填入工作区 `verified_evidence_store.json`。
+
+### 第四步：直接对话出题
+
+- **法考大卷**：*“帮我按 2026 法考标准，用真实案例改编，出一套广义民商法（民法＋新公司法＋劳动法）模拟卷：20 道单选、10 道多选、5 道不定项、3 道案例分析，导出学生卷和教师卷。”*
+- **本科期末**：*“帮我出一套法学本科《民法学（物权与合同）》闭卷期末卷，90 分钟 100 分，带 IRAC 评分表与防重复扣分规则。”*
+
+---
+
+## 进阶：挂载本地个人学习用 PDF（可选）
+
+如果你本地保存有个人学习用的 2026 指导用书或历年真题 PDF，可将其放在**本仓库之外的工作区**，运行一条命令建轻量 SQLite 索引（约 5 MB）：
+
+```bash
+pip install pypdf
+python skills/cn-law-exam-author/scripts/build_local_index.py \
+  --guides-dir /path/to/your/2026-guides \
+  --past-exams-dir /path/to/your/past-exams \
+  --out-db /path/to/workspace/index/civil_commercial_private.sqlite
+```
+
+然后设置环境变量 `CN_LAW_PRIVATE_INDEX=/path/to/workspace/index/civil_commercial_private.sqlite`，`query_corpus.py` 会自动融合内置开源骨架与你的本地私有索引。
+
+---
+
+## 运行自动化回归测试（19 项门禁用例）
+
+```bash
+python skills/cn-law-exam-author/tests/run_regressions.py
+```
+
+## 开源与合规声明
+
+- 本仓库代码与原创知识图谱采用 **MIT License** 开源。
+- 严禁向公开仓库提交任何受版权保护的出版物扫描件、完整 OCR 文本、商业题库原件或个人 API Token（`.gitignore` 已默认拦截）。
+- 本工具生成试题仅供学习练习与教学辅助，正式考试成卷前须经法学专业人员完成 L3 人工终审签字。

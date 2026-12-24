@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Private copyrighted materials & local indexes (NEVER commit!)
+*.pdf
+*.zip
+*.sqlite
+*.db
+*.docx
+workspace/
+materials/
+exports/
+index/
+
+# Secrets & local MCP configs
+.env
+*.key
+*.token
+mcp_config.json

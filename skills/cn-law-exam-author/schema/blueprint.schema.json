@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ExamBlueprint",
+  "type": "object",
+  "required": [
+    "blueprint_id",
+    "mode",
+    "channel",
+    "title",
+    "topic_scope",
+    "knowledge_cutoff",
+    "question_plan",
+    "exam_conditions"
+  ],
+  "properties": {
+    "blueprint_id": { "type": "string" },
+    "mode": { "type": "string", "enum": ["bar_exam_mock", "undergrad_final"] },
+    "channel": { "type": "string", "enum": ["fast_pilot", "formal_exam"] },
+    "title": { "type": "string" },
+    "target_year": { "type": ["integer", "null"] },
+    "baseline_year": { "type": ["integer", "null"] },
+    "is_preresearch": { "type": "boolean", "default": false },
+    "syllabus_version": { "type": ["string", "null"] },
+    "course_name": { "type": ["string", "null"] },
+    "course_chapters": { "type": "array", "items": { "type": "string" } },
+    "learning_objectives": { "type": "array", "items": { "type": "string" } },
+    "topic_scope": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+    "knowledge_cutoff": { "type": "string", "description": "YYYY-MM-DD or explicit TBD_CONFIRM" },
+    "question_plan": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["question_type", "count", "points_each"],
+        "properties": {
+          "question_type": {
+            "type": "string",
+            "enum": ["single_choice", "multi_choice", "indefinite_choice", "case_analysis", "short_answer", "essay"]
+          },
+          "count": { "type": "integer", "minimum": 1 },
+          "points_each": { "type": "number", "minimum": 0.5 }
+        }
+      }
+    },
+    "exam_conditions": {
+      "type": "object",
+      "required": ["book_policy", "duration_minutes", "total_points"],
+      "properties": {
+        "book_policy": { "type": "string", "enum": ["closed_book", "open_book", "statute_pack_provided"] },
+        "duration_minutes": { "type": "integer", "minimum": 10 },
+        "total_points": { "type": "number", "minimum": 1 }
+      }
+    },
+    "is_example_blueprint": { "type": "boolean", "default": false }
+  }
+}

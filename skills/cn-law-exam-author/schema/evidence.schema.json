@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EvidenceRecord",
+  "type": "object",
+  "required": [
+    "evidence_id",
+    "evidence_type",
+    "issuing_authority",
+    "title",
+    "article_ref",
+    "promulgation_date",
+    "effective_date",
+    "status",
+    "verified_at",
+    "verification_method",
+    "verbatim_quote",
+    "source_url",
+    "text_excerpt"
+  ],
+  "properties": {
+    "evidence_id": { "type": "string" },
+    "evidence_type": {
+      "type": "string",
+      "enum": [
+        "statute",
+        "judicial_interpretation",
+        "administrative_regulation",
+        "spc_guiding_case",
+        "spc_reference_case",
+        "typical_case",
+        "ordinary_judgment"
+      ]
+    },
+    "issuing_authority": { "type": "string" },
+    "title": { "type": "string" },
+    "doc_number": { "type": ["string", "null"] },
+    "article_ref": { "type": "string" },
+    "version": { "type": "string" },
+    "promulgation_date": { "type": "string" },
+    "effective_date": { "type": "string" },
+    "expiry_or_replaced_date": { "type": ["string", "null"] },
+    "status": { "type": "string", "enum": ["in_force", "amended", "repealed", "not_yet_effective"] },
+    "verified_at": { "type": "string" },
+    "verification_method": {
+      "type": "string",
+      "enum": ["official_web_fetch", "pkulaw_mcp_fulltext", "official_local_corpus", "human_verified_original"]
+    },
+    "verbatim_quote": { "type": "boolean" },
+    "source_url": { "type": "string" },
+    "text_excerpt": { "type": "string" },
+    "case_usage": { "type": ["string", "null"], "enum": ["analogous_binding", "auxiliary_understanding", "fact_inspiration_only", null] }
+  }
+}

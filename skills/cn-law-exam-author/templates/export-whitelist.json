@@ -1,0 +1,31 @@
+{
+  "student_paper_allowed_fields": [
+    "id",
+    "mode",
+    "question_type",
+    "label",
+    "points",
+    "is_preresearch",
+    "baseline_year",
+    "case_group_id",
+    "shared_stem",
+    "stem",
+    "sub_questions",
+    "options_key_text_only"
+  ],
+  "student_paper_forbidden_keywords": [
+    "参考答案",
+    "标准答案",
+    "正确答案",
+    "逐项解析",
+    "评分标准",
+    "给分点",
+    "evidence_refs",
+    "material_refs",
+    "is_correct",
+    "blind_review",
+    "rejection_reasons",
+    "替代论证",
+    "防重复扣分"
+  ]
+}
