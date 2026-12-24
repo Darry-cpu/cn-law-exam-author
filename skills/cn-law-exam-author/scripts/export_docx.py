@@ -19,6 +19,9 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml.ns import qn
 from docx.shared import Pt, RGBColor
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from validate_exam import compute_fact_hash
+
 
 def configure_chinese_doc(doc: Document) -> None:
     normal = doc.styles["Normal"]
@@ -68,13 +71,17 @@ def export_student_docx(
     blueprint: Dict[str, Any],
     whitelist: Dict[str, Any],
     out_path: Path,
+    release_mode: str = "formal",
 ) -> None:
     """Build student paper strictly from whitelist fields ONLY."""
     doc = Document()
     configure_chinese_doc(doc)
 
-    title = blueprint.get("title", "法学专项测试卷（学生卷）")
-    add_heading_zh(doc, title + "（学生卷）", level=1, center=True)
+    title = blueprint.get("title", "法学专项测试卷")
+    suffix = "（学生卷）" if release_mode == "formal" else "（学生卷·试制稿）"
+    add_heading_zh(doc, title + suffix, level=1, center=True)
+    if release_mode == "trial":
+        add_para_zh(doc, "本文件尚未完成全部独立盲审与终审复核，仅供内部试制审阅，严禁作为正式考试试卷发放！", bold_prefix="【试制稿警示】")
     cond = blueprint.get("exam_conditions", {})
     add_para_zh(
         doc,
@@ -219,12 +226,16 @@ def export_teacher_docx(
     blueprint: Dict[str, Any],
     ev_map: Dict[str, Dict[str, Any]],
     out_path: Path,
+    release_mode: str = "formal",
 ) -> None:
     doc = Document()
     configure_chinese_doc(doc)
 
     title = blueprint.get("title", "法学专项测试卷")
-    add_heading_zh(doc, title + "（教师答案与评分表）", level=1, center=True)
+    suffix = "（教师答案与评分表）" if release_mode == "formal" else "（教师答案与评分表·试制稿）"
+    add_heading_zh(doc, title + suffix, level=1, center=True)
+    if release_mode == "trial":
+        add_para_zh(doc, "本文件为未审完试制稿，待独立盲审全部通过后方可正式出卷。", bold_prefix="【试制稿警示】")
 
     for idx, q in enumerate(questions, 1):
         mode_tag = "法考原创专项模拟" if q["mode"] == "bar_exam_mock" else "本科期末样题"
@@ -241,15 +252,20 @@ def export_teacher_docx(
                 add_para_zh(doc, f"[{mark}] {opt['key']}项：{opt['rationale']}")
         add_para_zh(doc, q["reasoning"], bold_prefix="【核心法理与论证】")
 
-        # Cited verified evidence
-        ev_lines = []
+        # Cited verified evidence WITH version, effective date, doc_number, official/pkulaw URL, and verbatim text
+        add_para_zh(doc, "", bold_prefix="【适用法源依据（含版本与官方/法宝核验链接）】")
         for eid in q.get("evidence_refs", []):
             ev = ev_map.get(eid)
             if ev:
-                ev_lines.append(
-                    f"{ev['title']} {ev['article_ref']}（施行日：{ev['effective_date']}，状态：{ev['status']}）"
+                doc_no = f"｜文号：{ev['doc_number']}" if ev.get("doc_number") else ""
+                add_para_zh(
+                    doc,
+                    f"{ev['title']} {ev['article_ref']}（版本/时效：{ev.get('version', '现行有效')}{doc_no}｜"
+                    f"公布：{ev.get('promulgation_date', '')}｜施行：{ev['effective_date']}｜核验方式：{ev.get('verification_method', '')}）\n"
+                    f"  官方/法宝核验链接：{ev.get('source_url', '')}\n"
+                    f"  核验原文：{ev.get('text_excerpt', '')}",
+                    bold_prefix=f"  • [{eid}] ",
                 )
-        add_para_zh(doc, "；".join(ev_lines), bold_prefix="【适用法源依据】")
 
         if q.get("rubric"):
             rb = q["rubric"]
@@ -324,6 +340,26 @@ def export_audit_docx(
     doc.save(str(out_path))
 
 
+def check_formal_readiness(questions: List[Dict[str, Any]]) -> List[str]:
+    blockers: List[str] = []
+    for q in questions:
+        qid = q.get("id", "<unknown>")
+        rstat = q.get("review_status")
+        br = q.get("blind_review") or {}
+        if rstat not in {"l2_blind_passed", "l3_human_approved"}:
+            blockers.append(f"[{qid}] 未完成遮答案独立盲审复核（当前状态={rstat}），仅可导出试制稿（--release-mode trial）")
+            continue
+        if br.get("matched") is not True:
+            blockers.append(f"[{qid}] 独立盲审未通过（matched={br.get('matched')}），禁止正式出卷")
+            continue
+        cur_hash = compute_fact_hash(q)
+        if br.get("reviewed_fact_hash") != cur_hash:
+            blockers.append(
+                f"[{qid}] 改了关键事实却没重审（当前指纹={cur_hash} != 盲审指纹={br.get('reviewed_fact_hash')}），禁止正式出卷"
+            )
+    return blockers
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Export leak-free Student/Teacher/Audit DOCX files")
     parser.add_argument("--questions", required=True)
@@ -331,6 +367,12 @@ def main() -> int:
     parser.add_argument("--evidence", required=True)
     parser.add_argument("--materials", required=True)
     parser.add_argument("--out-dir", required=True)
+    parser.add_argument(
+        "--release-mode",
+        choices=["formal", "trial"],
+        default="formal",
+        help="formal=正式出卷（须全部通过独立盲审且指纹新鲜）；trial=试制稿（未审完时仅允许此模式）",
+    )
     parser.add_argument(
         "--whitelist",
         default=str(Path(__file__).resolve().parent.parent / "templates" / "export-whitelist.json"),
@@ -350,21 +392,30 @@ def main() -> int:
     if isinstance(materials, dict) and "materials" in materials:
         materials = materials["materials"]
 
+    if args.release_mode == "formal":
+        blockers = check_formal_readiness(questions)
+        if blockers:
+            print("EXPORT BLOCKED (formal release denied; use --release-mode trial for draft preview):", file=sys.stderr)
+            for b in blockers:
+                print("  BLOCK:", b, file=sys.stderr)
+            return 1
+
     ev_map = {e["evidence_id"]: e for e in evidence}
     mat_map = {m["material_id"]: m for m in materials}
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    p_student = out_dir / "01_学生卷.docx"
-    p_teacher = out_dir / "02_教师答案与评分表.docx"
-    p_audit = out_dir / "03_内部审校记录.docx"
+    tag = "" if args.release_mode == "formal" else "_试制稿"
+    p_student = out_dir / f"01_学生卷{tag}.docx"
+    p_teacher = out_dir / f"02_教师答案与评分表{tag}.docx"
+    p_audit = out_dir / f"03_内部审校记录{tag}.docx"
 
-    export_student_docx(questions, blueprint, whitelist, p_student)
-    export_teacher_docx(questions, blueprint, ev_map, p_teacher)
+    export_student_docx(questions, blueprint, whitelist, p_student, release_mode=args.release_mode)
+    export_teacher_docx(questions, blueprint, ev_map, p_teacher, release_mode=args.release_mode)
     export_audit_docx(questions, blueprint, ev_map, mat_map, p_audit)
 
-    print("EXPORT PASS (anti-leak assertions passed):")
+    print(f"EXPORT PASS (mode={args.release_mode}, anti-leak assertions passed):")
     print(" ", p_student)
     print(" ", p_teacher)
     print(" ", p_audit)

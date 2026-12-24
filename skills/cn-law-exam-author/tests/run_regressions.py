@@ -9,8 +9,8 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
-from validate_exam import validate_batch
-from export_docx import export_student_docx, assert_student_docx_clean
+from validate_exam import validate_batch, compute_fact_hash
+from export_docx import export_student_docx, export_teacher_docx, assert_student_docx_clean, check_formal_readiness
 from docx import Document
 import subprocess
 
@@ -69,7 +69,7 @@ def base_fixtures():
             "verification_method": "official_web_fetch",
             "verbatim_quote": True,
             "source_url": "https://flk.npc.gov.cn/detail2.html?ZmY4MDgwODE3MjlkMWVmZTAxNzI5ZDUwYjVjNTAwYmY%3D",
-            "text_excerpt": "保证合同可以是单独订立的书面合同...",
+            "text_excerpt": "第六百八十五条 保证合同可以是单独订立的书面合同...",
         },
         {
             "evidence_id": "EV_GI_13",
@@ -85,7 +85,7 @@ def base_fixtures():
             "verification_method": "official_web_fetch",
             "verbatim_quote": True,
             "source_url": "https://www.court.gov.cn/fabu/xiangqing/282721.html",
-            "text_excerpt": "同一债务有两个以上第三人提供担保，各担保人在同一份合同书上签字、盖章或者按指印的...",
+            "text_excerpt": "第十三条 同一债务有两个以上第三人提供担保，各担保人在同一份合同书上签字、盖章或者按指印的...",
         },
         {
             "evidence_id": "EV_FUTURE",
@@ -293,7 +293,7 @@ def main():
         "evidence_refs": ["EV_CC_685"],
         "stem": "保证合同（名词解释）",
         "answer": ["保证合同是指保证人与债权人约定，当债务人不履行到期债务或者发生当事人约定的情形时，保证人履行债务或者承担责任的书面从合同。"],
-        "reasoning": "依《民法典》第681条、第685条，紧扣定义、从属性与书面要式特征。",
+        "reasoning": "依《民法典》第685条，紧扣定义、从属性与书面要式特征。",
         "rubric": {
             "framework": "属概念 + 核心特征 + 法律效果",
             "book_policy": "closed_book",
@@ -353,7 +353,75 @@ def main():
         assert r_q.returncode == 0 and "lecture_slides" in r_q.stdout, f"Course query failed: {r_q.stdout} {r_q.stderr}"
     print("  [OK] 本科课程私有目录建库（--course-dir）与 --course-only 检索闭环通过")
 
-    print("\nALL 24 REGRESSION TESTS PASSED!")
+    # R24: Missing citation / wrong article number in evidence or reasoning blocked
+    q_miss_ev = copy.deepcopy(q0)
+    q_miss_ev["evidence_refs"] = []
+    expect_fail("引文缺失（空evidence_refs）拦截", [q_miss_ev], mats, evs, "缺少 evidence_refs")
+
+    e_wrong_art = copy.deepcopy(evs)
+    e_wrong_art[1]["text_excerpt"] = "第十四条 这是一条张冠李戴的条文原文..."
+    expect_fail("引文写错（条号与原文不符）拦截", [q0], mats, e_wrong_art, "引文写错")
+
+    q_wrong_cite = copy.deepcopy(q0)
+    q_wrong_cite["reasoning"] = "依据《担保制度解释》第99条，周某有权追偿。"
+    expect_fail("引文写错（解析援引未核验条号）拦截", [q_wrong_cite], mats, evs, "引文写错或漏核")
+
+    # R25: Missing key date OR key date earlier than effective_date blocked (current-law-only)
+    q_no_date = copy.deepcopy(q0)
+    q_no_date["situation_dates"] = []
+    expect_fail("关键日期缺失拦截", [q_no_date], mats, evs, "关键日期缺失")
+
+    q_early_date = copy.deepcopy(q0)
+    q_early_date["situation_dates"] = [{"event": "订立担保合同", "date": "2020-06-01"}]
+    expect_fail("关键日期早于施行日拦截", [q_early_date], mats, evs, "关键日期早于施行日拦截")
+
+    # R26: Repealed old statute blocked (current-law-only, no old-law corpus)
+    e_old = copy.deepcopy(evs) + [{
+        "evidence_id": "EV_OLD_GUAR_19", "evidence_type": "statute", "issuing_authority": "全国人大常委会",
+        "title": "中华人民共和国担保法", "article_ref": "第19条", "promulgation_date": "1995-06-30",
+        "effective_date": "1995-10-01", "expiry_or_replaced_date": "2021-01-01", "status": "repealed",
+        "verified_at": "2026-12-25", "verification_method": "pkulaw_mcp_fulltext", "verbatim_quote": True,
+        "source_url": "https://www.pkulaw.com/chl/old19.html", "text_excerpt": "第十九条 当事人对保证方式没有约定...",
+    }]
+    q_old = copy.deepcopy(q0)
+    q_old["evidence_refs"] = ["EV_OLD_GUAR_19"]
+    q_old["reasoning"] = "依第19条处理。"
+    q_old["options"][0]["rationale"] = "依第19条。"
+    q_old["options"][1]["rationale"] = "依第19条。"
+    q_old["options"][2]["rationale"] = "依第19条。"
+    q_old["options"][3]["rationale"] = "依第19条。"
+    expect_fail("只考现行法（废止旧法拦截）", [q_old], mats, e_old, "只考现行法拦截")
+
+    # R27: Key fact modified after blind review without re-review blocked (stale fact hash)
+    q_reviewed = copy.deepcopy(q0)
+    q_reviewed["review_status"] = "l2_blind_passed"
+    q_reviewed["blind_review"] = {
+        "solver_answer": ["A"],
+        "matched": True,
+        "reviewed_fact_hash": compute_fact_hash(q_reviewed),
+        "notes": "盲审通过",
+    }
+    errs_ok, _ = validate_batch([q_reviewed], mats, evs)
+    assert not errs_ok and not check_formal_readiness([q_reviewed]), f"Fresh reviewed item failed: {errs_ok}"
+
+    # Modify key fact without re-review!
+    q_stale = copy.deepcopy(q_reviewed)
+    q_stale["stem"] = q_stale["stem"].replace("在同一份《担保合同》的担保人栏分别签字并按指印", "分别单独签订了两份担保合同")
+    expect_fail("改了关键事实却没重审拦截（L1）", [q_stale], mats, evs, "改了关键事实却没重审")
+    assert check_formal_readiness([q_stale]), "Formal export failed to block stale reviewed question!"
+    print("  [OK] 改了关键事实却没重审拦截（正式出卷门禁）")
+
+    # R28: Unreviewed question blocked from formal export (trial only) & Teacher docx includes version + official URL
+    assert check_formal_readiness([q0]), "Formal export failed to block unreviewed draft/l1_passed question!"
+    with tempfile.TemporaryDirectory() as td:
+        p_t = Path(td) / "teacher.docx"
+        ev_map = {e["evidence_id"]: e for e in evs}
+        export_teacher_docx([q_reviewed], {"title": "共同担保测试"}, ev_map, p_t, release_mode="formal")
+        t_text = "\n".join(p.text for p in Document(str(p_t)).paragraphs)
+        assert "https://www.court.gov.cn/fabu/xiangqing/282721.html" in t_text and "版本/时效" in t_text
+    print("  [OK] 未审完拦截正式出卷（仅允许试制稿）且教师卷附法条版本与官方链接通过")
+
+    print("\nALL 30 REGRESSION TESTS PASSED!")
     return 0
 
 

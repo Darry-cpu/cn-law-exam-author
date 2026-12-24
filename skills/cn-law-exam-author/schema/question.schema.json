@@ -132,6 +132,7 @@
       "properties": {
         "solver_answer": { "type": "array", "items": { "type": "string" } },
         "matched": { "type": "boolean" },
+        "reviewed_fact_hash": { "type": ["string", "null"], "description": "盲审时对题干/选项/日期/事实变量/法源计算的SHA-256指纹；改关键事实未重审即失效" },
         "difficulty_rating": { "type": ["integer", "null"], "minimum": 1, "maximum": 5 },
         "is_trivial_statute_recital": { "type": ["boolean", "null"] },
         "notes": { "type": "string" }

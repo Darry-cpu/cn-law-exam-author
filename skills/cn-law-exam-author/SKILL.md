@@ -1,7 +1,7 @@
 ---
 name: cn-law-exam-author
 description: "Author, verify, blind-review, and export China National Uniform Legal Profession Qualification Exam (法考) mock questions and undergraduate law final exam papers (法学本科期末试卷) with strict legal-source verification, temporal validity checks, anti-duplication, and leak-free Word export. Use when the user asks to 出法考题, 出法学本科期末卷, 组卷, 生成法律模拟题, 制定法学评分表, or 审校法考/法学题库. Do NOT use for answering general legal questions, solving an existing exam question for a student, or plain statutory lookup."
-version: 0.9.0
+version: 0.9.1
 ---
 
 # 法考模拟与法学本科期末出题（cn-law-exam-author）
@@ -10,14 +10,14 @@ version: 0.9.0
 
 ## 硬红线（绝不可跳过）
 
-1. **法源 100% 真实可靠（零幻觉铁律）**：所涉法律、行政法规、司法解释严禁凭模型记忆默写；必须经白名单权威官网详情页、北大法宝 MCP 正文或经核验的官方原件法典逐字核对（`verbatim_quote: true`、`source_url` 须为具体详情页），查不到原文即中止放行。
-2. **双链绝对分离**：辅导用书（`prep_core` / `prep_case_guide`）与历年题/旧解析只能进入素材链 `material_refs`，**严禁**填入证据链 `evidence_refs`。一切标准答案必须能脱离辅导书、仅凭锁定的适用法源复现。
-2. **三时间字段分开核验**：`material_year`（素材年份）、`knowledge_cutoff`（考试知识截止日）与 `situation_dates`（案情关键时点）分开记录；严禁拿大纲发布日代填知识截止日，严禁提前适用已公布未生效条文。
-3. **争议点三档对齐（Controversy Gate）**：司法解释/指导性案例/案例库已定调的考点严格对齐现行主流口径；真题经典的“观点展示”题（`viewpoint_showcase`）须在题干**显式给定立场前提**（主观题给双路径评分）；完全无定调的开放争议（`active_controversy`）**严禁**进入法考单选。
-4. **真实案例优先改编（法考模式）**：法考案例题与高阶单选优先改编自真实司法裁判（指导性案例 → 案例库参考案例 → 最高法公报/典型案例 → 生效裁判），须记录核验过的 `real_case_source` 并按现行法重新核验结论；**严禁编造假案号**，未检索到合适真案时须诚实标为 `synthetic_fallback`。
-4. **独立盲审硬隔离**：严禁由出题的同一上下文“遮住答案重答”。必须调起**无历史上下文的独立子 Agent（Blind Solver）**，仅输入 `题干 + 选项 + 锁定的证据包` 独立作答并校验唯一解。
-5. **学生卷白名单导出**：学生卷严格按 `templates/export-whitelist.json` 白名单字段生成，并在导出 Word 后执行自动化防泄题断言，严禁从教师卷隐藏文字。
-6. **静动态目录隔离**：原题文件、有权限的样本、本地已核验法源缓存、批次蓝图与成卷产物全部存放在**运行态工作区**（Skill 目录之外），严禁写入本 Skill 目录。
+1. **法源 100% 真实可靠（零幻觉铁律）**：沿用本机已接好的北大法宝 MCP（`pkulaw-search`）逐字核验官方条文原文（`verbatim_quote: true`、`source_url` 须为具体详情页），严禁凭模型记忆默写，引文缺失或写错一律拦截。
+2. **只考现行法，不建旧法库**：本 Skill 仅命制现行有效法律规则（`status == "in_force"`），不建旧法库；所有 `situation_dates` 关键日期必须齐全且不早于所引法条施行日（`effective_date <= 案情最早关键日期 <= knowledge_cutoff`）。
+3. **双链绝对分离**：辅导用书（`prep_core` / `prep_case_guide`）、历年题与本科课件只能进入素材链 `material_refs`，**严禁**填入证据链 `evidence_refs`。一切标准答案必须脱离辅导书、仅凭核验的现行法源复现。
+4. **争议点三档对齐（Controversy Gate）**：司法解释/指导性案例/案例库已定调的考点严格对齐现行主流口径；真题经典的“观点展示”题（`viewpoint_showcase`）须在题干显式给定立场前提；无定调开放争议（`active_controversy`）严禁进入法考客观题。
+5. **真实案例优先改编（法考模式）**：法考案例题与高阶单选优先改编自真实司法裁判并按现行法重新核验结论；**严禁编造假案号**，未检索到合适真案时诚实标为 `synthetic_fallback`。
+6. **独立盲审硬隔离＋改事实必重审**：严禁同一上下文“遮住答案重答”。必须由无历史上下文的独立子 Agent（Blind Solver）仅凭 `题干 + 选项 + 锁定的证据包` 独立重做，通过后写入 `reviewed_fact_hash`；**改了关键事实却没重审，L1 与正式出卷门禁直接拦截**。
+7. **复核通过才正式出卷，没审完只出试制稿**：`export_docx.py --release-mode formal` 强制校验全卷已通过独立盲审且指纹新鲜；未审完仅允许 `--release-mode trial` 导出带警示的试制稿。学生卷按白名单导出并过防泄题断言；教师卷强制附每条法源的**版本、施行日、官方/法宝核验链接与原文**。
+8. **静动态目录隔离**：原题文件、有权限的样本、本地已核验法源缓存、批次蓝图与成卷产物全部存放在**运行态工作区**（Skill 目录之外），严禁写入本 Skill 目录。
 
 ## 首次使用引导（安装后首次触发提示）
 
@@ -48,9 +48,10 @@ version: 0.9.0
 - 区分官方公开题、回忆版、机构金题、大纲（`syllabus`）、九大本（`prep_core`）、案例分析指导用书（`prep_case_guide`）以及本科专属素材（`course_syllabus`、`lecture_slides`、`textbook_chapter`、`past_course_exam`）；未核书目留空标待核，权限不明不送入生成。
 - 仅在 `bar_exam_mock` 模式下加载法考大纲与辅导书规则；`undergrad_final` 模式读取 `references/undergrad-course-adaptation.md`，以课程章节、教师讲义重点和学习目标为界，支持名词解释/概念辨析/法条评析/简答/案例/论述全题型，不照搬法考大纲。
 
-### Step 2：锁定法源证据包（Verified Evidence Store）
-- 读取 `references/statutory-verification-protocol.md` 与 `references/time-validity.md`，针对每个考点先查工作区 `verified_evidence_store.json`；未命中、跨施行日或有新法修订时，优先调用 `pkulaw-search` MCP（现行逐字取条用 `get_law_article` / `get_law_articles_by_range`，跨施行日历史正文用 `get_law_article_history` / `list_law_versions`，成题法条防幻觉终检用 `verify_law_citations`），严禁凭记忆默写条文，查不到原文即中止放行。
-- 对每个考点完成 `controversy_status` 判定（`settled` / `minor_debate` / `active_controversy`）。
+### Step 2：锁定现行法源证据包（Verified Evidence Store）
+- 读取 `references/statutory-verification-protocol.md` 与 `references/time-validity.md`，**只考现行有效法，不建旧法库**。
+- 优先调用本机已接好的 `pkulaw-search` MCP（`get_law_article` / `get_law_articles_by_range` 获取逐字原文、版本号、施行日与官方/法宝链接，成题后用 `verify_law_citations` 做防幻觉终检），严禁凭记忆默写条文，查不到原文即中止放行。
+- 对每个考点完成 `controversy_status` 判定（`settled` / `minor_debate` / `viewpoint_showcase` / `active_controversy`）。
 
 ### Step 3：原创命题与两层防重
 - 读取 `references/item-quality-rules.md`（单选干扰项反模式、事实与法律评价分离）；`bar_exam_mock` 模式同时读取 `references/bar-exam-style-calibration.md`（真题风格与争议三档对齐）与 `references/real-case-adaptation.md`（真实案例五步改编法）；若含主观题，同时读取 `references/rubric-guide.md`（IRAC / 请求权基础阶层与开闭卷差异）。
@@ -69,11 +70,13 @@ python "<skill_dir>/scripts/validate_exam.py" --questions "<workspace>/questions
 - 使用 `invoke_subagent` 启动无历史上下文的独立子 Agent，仅传入脱去答案与解析后的 `题干 + 选项 + 锁定的证据包`。
 - 核对：盲审答案与候选答案完全一致、单选无双解/无解、无关键事实缺失、无事实与法律评价混写；**法考模式同步核对 `difficulty_rating`（1–5）与 `is_trivial_statute_recital`，杜绝把一眼秒杀的直白法条复述题混充中高难真题**。将盲审结论写入 `blind_review` 字段，未通过项直接打回重写并重跑 Step 4。
 
-### Step 6：白名单导出三类产物与防泄题断言
+### Step 6：正式出卷 / 试制稿分流导出与防泄题断言
+- **复核全部通过后（正式出卷）**：
 ```powershell
-python "<skill_dir>/scripts/export_docx.py" --questions "<workspace>/questions.json" --blueprint "<workspace>/blueprint.json" --evidence "<workspace>/verified_evidence_store.json" --materials "<workspace>/materials_inventory.json" --out-dir "<workspace>/exports"
+python "<skill_dir>/scripts/export_docx.py" --questions "<workspace>/questions.json" --blueprint "<workspace>/blueprint.json" --evidence "<workspace>/verified_evidence_store.json" --materials "<workspace>/materials_inventory.json" --out-dir "<workspace>/exports" --release-mode formal
 ```
-脚本自动生成 3 个独立 Word 文件（学生卷、教师答案与评分表、内部审校记录），并在导出后自动清除学生卷元数据/批注/修订/隐藏文字，执行敏感词防泄题断言。最终由人工完成 L3 终审签字。
+- **尚未完成独立盲审复核时（仅出试制稿）**：改传 `--release-mode trial`，产物自动标明 `_试制稿` 与警示语。
+脚本自动生成 3 个独立 Word 文件（白名单学生卷、附法条版本与官方/法宝链接的教师卷、内部审校记录），并在导出后自动清除学生卷元数据/批注/修订/隐藏文字，执行敏感词防泄题断言。
 
 ## 参考文档索引（按需加载）
 

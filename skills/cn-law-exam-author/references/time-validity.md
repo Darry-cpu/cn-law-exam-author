@@ -6,12 +6,11 @@
 2. **`knowledge_cutoff`（考试知识截止日）**：按目标年度正式公告或课程指定填写；未明确时填 `TBD_CONFIRM` 单列待确认，**严禁拿大纲发布日期代填**。
 3. **`situation_dates`（案情关键时点）**：按争点记录签约、履行、担保设立、违约等关键事件日期（`YYYY-MM-DD`）。
 
-## 2. 生效逻辑（L1 强校验）
+## 2. 只考现行法与生效逻辑（L1 强校验，不建旧法库）
 
-对每道题的每条 `evidence_refs` 必须同时满足：
-- **禁止提前适用**：不得适用 `status == "not_yet_effective"` 或 `effective_date > knowledge_cutoff` 的条文。
-- **案情时点有效**：原则上 `effective_date <= 案情关键事件日期`，且若存在 `expiry_or_replaced_date`，则 `案情关键事件日期 < expiry_or_replaced_date`。
-- **跨施行日例外**：若案情横跨新旧法施行日（例如 2020 年底签约、2021 年后履行，或跨越 2023-12-05《合同编通则解释》施行日），**必须**同时引入时间效力/溯及力依据（如《民法典时间效力规定》对应条款）并在 `reasoning` 中逐段说明新旧法衔接。
+本 Skill **只考现行有效法律规则（`status == "in_force"`），不建旧法库**。对每道题的每条 `evidence_refs` 必须同时满足：
+- **禁止旧法与提前适用**：拦截 `status` 为 `repealed` / `amended` / `not_yet_effective` 或存在 `expiry_or_replaced_date` 的条文，且 `effective_date <= knowledge_cutoff`。
+- **关键日期齐全且不早于施行日**：`situation_dates` 不能为空、每个关键事件须有有效 `YYYY-MM-DD` 日期，且案情最早关键日期必须 `>= effective_date`（确保规则在案情发生时已生效）。
 
 ## 3. 检索与本地法源缓存（Verified Evidence Store）
 

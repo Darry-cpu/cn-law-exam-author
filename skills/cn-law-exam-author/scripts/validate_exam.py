@@ -16,6 +16,7 @@ Checks:
 """
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -108,6 +109,53 @@ def parse_date(s: str) -> datetime:
     return datetime.strptime(s, "%Y-%m-%d")
 
 
+CN_DIGIT_MAP = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+
+
+def cn_or_arabic_to_int(token: str) -> int:
+    token = token.strip()
+    if token.isdigit():
+        return int(token)
+    total = 0
+    num = 0
+    unit_map = {"十": 10, "百": 100, "千": 1000}
+    for ch in token:
+        if ch in CN_DIGIT_MAP:
+            num = CN_DIGIT_MAP[ch]
+        elif ch in unit_map:
+            u = unit_map[ch]
+            if num == 0 and u == 10:
+                num = 1
+            total += num * u
+            num = 0
+    return total + num
+
+
+def extract_article_number(text: str) -> int:
+    m = re.search(r"第([零〇一二两三四五六七八九十百千\d]+)条", text or "")
+    if not m:
+        return -1
+    return cn_or_arabic_to_int(m.group(1))
+
+
+def compute_fact_hash(q: Dict[str, Any]) -> str:
+    """Deterministic SHA-256 fingerprint of all key facts affecting legal conclusions."""
+    payload = {
+        "stem": (q.get("stem") or "").strip(),
+        "shared_stem": (q.get("shared_stem") or "").strip(),
+        "sub_questions": q.get("sub_questions") or [],
+        "options": [{"key": o.get("key"), "text": (o.get("text") or "").strip()} for o in (q.get("options") or [])],
+        "situation_dates": sorted(
+            [{"event": x.get("event", ""), "date": x.get("date", "")} for x in (q.get("situation_dates") or [])],
+            key=lambda item: (item["date"], item["event"]),
+        ),
+        "fact_variables": sorted(q.get("fact_variables") or []),
+        "evidence_refs": sorted(q.get("evidence_refs") or []),
+    }
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
 def normalize_deentity(text: str) -> str:
     """Strip party names, company names, amounts, dates for anti-skin-swap dedup."""
     t = text
@@ -173,6 +221,15 @@ def validate_batch(
             errors.append(
                 f"[EVIDENCE:{eid}] 法源摘录必须为官方逐字原文（verbatim_quote 必须为 true，严禁改写或拼合条文）"
             )
+        if not (e.get("text_excerpt") or "").strip() or not (e.get("article_ref") or "").strip():
+            errors.append(f"[EVIDENCE:{eid}] 引文缺失：缺少 article_ref 或 text_excerpt 原文")
+        else:
+            ref_no = extract_article_number(e.get("article_ref", ""))
+            head_no = extract_article_number(e.get("text_excerpt", "")[:32])
+            if ref_no > 0 and head_no > 0 and ref_no != head_no:
+                errors.append(
+                    f"[EVIDENCE:{eid}] 引文写错：article_ref（{e.get('article_ref')}）与原文开头条号（第{head_no}条）不一致"
+                )
         surl = (e.get("source_url") or "").strip()
         if vmethod != "official_local_corpus":
             parsed = urlparse(surl)
@@ -308,6 +365,21 @@ def validate_batch(
                 f"[{qid}] 证据层级不足：evidence_refs 必须包含至少一条有效法条/司法解释/指导性案例，不能仅凭普通案例或摘要"
             )
 
+        # 4a. Check citation accuracy in reasoning & option rationales against locked evidence article numbers
+        ev_art_nums = {extract_article_number(ev.get("article_ref", "")) for ev in resolved_evs}
+        ev_art_nums.discard(-1)
+        if ev_art_nums:
+            cited_text = (q.get("reasoning") or "") + " " + " ".join(o.get("rationale", "") for o in (q.get("options") or []))
+            cited_nums = {
+                cn_or_arabic_to_int(m.group(1))
+                for m in re.finditer(r"第([零〇一二两三四五六七八九十百千\d]+)条", cited_text)
+            }
+            unverified_cited = sorted(n for n in cited_nums if n > 0 and n not in ev_art_nums)
+            if unverified_cited:
+                errors.append(
+                    f"[{qid}] 引文写错或漏核：解析中引用了未在 evidence_refs 核验入库的条号 {['第'+str(n)+'条' for n in unverified_cited]}（已核条号: {sorted(ev_art_nums)}）"
+                )
+
         # 4b. Syllabus appendix scope check for bar_exam_mock (broad Civil/Commercial 2026 syllabus)
         if mode == "bar_exam_mock" and syllabus_statutes:
             for ev in resolved_evs:
@@ -320,7 +392,7 @@ def validate_batch(
                         else:
                             warnings.append(msg)
 
-        # 5. Three-time-field validation
+        # 5. Three-time-field & current-law-only validation (no old-law corpus; key dates required & >= effective_date)
         kc = q["knowledge_cutoff"]
         kc_dt = None
         if kc != "TBD_CONFIRM":
@@ -329,20 +401,29 @@ def validate_batch(
             except ValueError:
                 errors.append(f"[{qid}] knowledge_cutoff 格式非法（须 YYYY-MM-DD 或 TBD_CONFIRM）: {kc}")
 
+        raw_sits = q.get("situation_dates") or []
+        if not raw_sits:
+            errors.append(f"[{qid}] 关键日期缺失：situation_dates 不能为空")
         sit_dates: List[Tuple[str, datetime]] = []
-        for sd in q.get("situation_dates", []):
+        for sd in raw_sits:
             try:
+                if not (sd.get("date") or "").strip():
+                    errors.append(f"[{qid}] 关键日期缺失：事件 '{sd.get('event')}' 缺少 date")
+                    continue
                 sit_dates.append((sd["event"], parse_date(sd["date"])))
             except Exception:
                 errors.append(f"[{qid}] situation_dates 日期非法: {sd}")
 
         if sit_dates and resolved_evs:
             min_sit = min(d for _, d in sit_dates)
-            max_sit = max(d for _, d in sit_dates)
             for ev in resolved_evs:
                 eid = ev["evidence_id"]
                 if ev.get("status") == "not_yet_effective":
                     errors.append(f"[{qid}] 禁止提前适用尚未生效的条文: {eid}")
+                if ev.get("status") in {"repealed", "amended"} or ev.get("expiry_or_replaced_date"):
+                    errors.append(
+                        f"[{qid}] 只考现行法拦截：证据 {eid} 状态为 {ev.get('status')}（或已废止/替代），本 Skill 只考现行有效法、不建旧法库"
+                    )
                 try:
                     eff_dt = parse_date(ev["effective_date"])
                 except Exception:
@@ -352,26 +433,26 @@ def validate_batch(
                     errors.append(
                         f"[{qid}] 证据 {eid} 施行日 ({ev['effective_date']}) 晚于知识截止日 ({kc})"
                     )
-                exp_str = ev.get("expiry_or_replaced_date")
-                exp_dt = parse_date(exp_str) if exp_str else None
+                if min_sit < eff_dt:
+                    errors.append(
+                        f"[{qid}] 关键日期早于施行日拦截：案情最早关键日期 ({min_sit.strftime('%Y-%m-%d')}) 早于现行法证据 {eid} 施行日 ({ev['effective_date']})"
+                    )
 
-                # Check if rule wasn't effective during the entire situation without transitional justification
-                if eff_dt > max_sit and not has_transitional_source:
-                    # Exception: judicial interpretations clarifying current law for post-Civil-Code facts
-                    # Only allow if evidence is explicitly a judicial_interpretation applied to post-2021-01-01 Civil Code facts
-                    # Still warn unless transitional rule is cited when situation predates effective_date
-                    errors.append(
-                        f"[{qid}] 跨施行日拦截：证据 {eid} 施行日 ({ev['effective_date']}) 晚于案情最晚时点 ({max_sit.strftime('%Y-%m-%d')})，"
-                        f"须补充时间效力/溯及力依据或更换案情时点"
-                    )
-                if exp_dt and min_sit >= exp_dt and not has_transitional_source:
-                    errors.append(
-                        f"[{qid}] 失效法条拦截：证据 {eid} 已于 {exp_str} 失效/替代，早于案情最早时点 ({min_sit.strftime('%Y-%m-%d')})"
-                    )
-                if min_sit < eff_dt <= max_sit and not has_transitional_source:
-                    errors.append(
-                        f"[{qid}] 跨施行日拦截：案情跨越 {eid} 施行日 ({ev['effective_date']})，必须引入时间效力/过渡条款依据"
-                    )
+        # 5b. Blind-review staleness / fact-modification guard ("改了关键事实却没重审")
+        br = q.get("blind_review")
+        rstat = q.get("review_status")
+        cur_fact_hash = compute_fact_hash(q)
+        if br:
+            rev_hash = br.get("reviewed_fact_hash")
+            if not rev_hash:
+                errors.append(f"[{qid}] 盲审记录缺少 reviewed_fact_hash（无法验证盲审后关键事实是否被改动）")
+            elif rev_hash != cur_fact_hash:
+                errors.append(
+                    f"[{qid}] 改了关键事实却没重审拦截：当前关键事实指纹 ({cur_fact_hash}) 与盲审记录指纹 ({rev_hash}) 不一致，须重新执行遮答案独立盲审"
+                )
+        if rstat in {"l2_blind_passed", "l3_human_approved"}:
+            if not br or br.get("matched") is not True:
+                errors.append(f"[{qid}] 状态标为 {rstat} 但缺少通过的 blind_review 记录")
 
         # 6. Question-type specific validation
         if qtype in {"single_choice", "multi_choice", "indefinite_choice"}:
