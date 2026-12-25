@@ -36,6 +36,10 @@ AUTHORITATIVE_DOMAIN_SUFFIXES = (
     ".gov.cn",
     "pkulaw.com",
     "pkulaw.cn",
+    "un.org",
+    "icj-cij.org",
+    "wto.org",
+    "wipo.int",
 )
 
 ALLOWED_MATERIAL_USAGES = {
@@ -72,23 +76,29 @@ def normalize_law_title(title: str) -> str:
 
 
 def load_syllabus_statute_titles() -> Set[str]:
-    syl_path = Path(__file__).resolve().parent.parent / "knowledge" / "civil_commercial_syllabus_2026.json"
-    if not syl_path.exists():
+    kdir = Path(__file__).resolve().parent.parent / "knowledge"
+    if not kdir.exists():
         return set()
-    try:
-        data = json.loads(syl_path.read_text(encoding="utf-8"))
-        titles: Set[str] = set()
-        for s in data.get("subjects", []):
-            for st in s.get("appendix_statutes", []):
-                titles.add(normalize_law_title(st.get("title", "")))
-        return titles
-    except Exception:
-        return set()
+    titles: Set[str] = set()
+    for syl_path in sorted(kdir.glob("*_syllabus_2026.json")):
+        try:
+            data = json.loads(syl_path.read_text(encoding="utf-8"))
+            for s in data.get("subjects", []):
+                for st in s.get("appendix_statutes", []):
+                    t = normalize_law_title(st.get("title", ""))
+                    if t:
+                        titles.add(t)
+        except Exception:
+            continue
+    return titles
 
 BINDING_EVIDENCE_TYPES = {
     "statute",
     "judicial_interpretation",
     "administrative_regulation",
+    "departmental_rule",
+    "international_treaty",
+    "official_policy_document",
     "spc_guiding_case",
 }
 
@@ -102,6 +112,10 @@ STEM_SPOILER_PATTERNS = [
     r"应当承担连带责任",
     r"享有相互追偿权",
     r"不享有追偿权",
+    r"构成(?:正当防卫|防卫过当|紧急避险|犯罪中止|犯罪未遂|盗窃罪|诈骗罪|抢劫罪|故意杀人罪|绑架罪|受贿罪|贪污罪)",
+    r"属于非法证据应当排除",
+    r"该行政行为无效",
+    r"该仲裁协议无效",
 ]
 
 

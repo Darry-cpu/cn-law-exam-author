@@ -1,12 +1,12 @@
 ---
 name: cn-law-exam-author
 description: "Author, verify, blind-review, and export China National Uniform Legal Profession Qualification Exam (法考) mock questions and undergraduate law final exam papers (法学本科期末试卷) with strict legal-source verification, temporal validity checks, anti-duplication, and leak-free Word export. Use when the user asks to 出法考题, 出法学本科期末卷, 组卷, 生成法律模拟题, 制定法学评分表, or 审校法考/法学题库. Do NOT use for answering general legal questions, solving an existing exam question for a student, or plain statutory lookup."
-version: 0.9.1
+version: 1.0.0
 ---
 
-# 法考模拟与法学本科期末出题（cn-law-exam-author）
+# 法考全科目模拟与法学本科期末出题（cn-law-exam-author）
 
-本 Skill 用于在**严格法源核验、三时间字段分离、独立子 Agent 盲审与白名单防泄题导出**的工程闭环下，原创命制中国法考专项模拟题与法学本科期末试题，并输出三类独立产物：学生卷（Word）、教师答案与评分表（Word）及内部审校记录（JSON/Word）。
+本 Skill 现已完整覆盖 **2026 年国家统一法律职业资格考试全部 18 门官方科目**（7 大模块化开源知识包：广义民商法6科、刑法、刑事诉讼法、行政法与行政诉讼法、民事诉讼法与仲裁制度、理论法5科、三国法3科）及全法学本科课程，用于在**严格现行法源核验、三时间字段分离、独立子 Agent 盲审与白名单防泄题导出**的工程闭环下，原创命制单科专项、法考卷一/卷二/主观题整卷与本科期末试卷，并输出三类独立产物：学生卷（Word）、教师答案与评分表（Word）及内部审校记录（JSON/Word）。
 
 ## 硬红线（绝不可跳过）
 
@@ -21,8 +21,8 @@ version: 0.9.1
 
 ## 首次使用引导（安装后首次触发提示）
 
-当检测到用户为首次使用（或运行 `doctor.py` 显示尚未挂载本地私有索引）时，在开题前用简短 3–5 句话告知用户：**当前已内置 2026 广义民商法 6 科开源知识骨架，零配置即可直接开箱出题**；同时提供**两种可选进阶方案**（不强制，老用户或已挂载索引时不再重复打扰）：
-1. **进阶方案 A｜法考本地增强私库**：若本地存有个人学习用法考指导用书或历年真题 PDF，可运行 `scripts/build_local_index.py --guides-dir ... --past-exams-dir ...` 一键构建约 5 MB 私有索引，解锁官方案例结构召回、九大本按页切片与历年真题防撞车查重。
+当检测到用户为首次使用（或运行 `doctor.py` 显示尚未挂载本地私有索引）时，在开题前用简短 3–5 句话告知用户：**当前已内置 2026 法考全 18 科（7 大知识包）开源知识骨架与高频命题 DNA，零配置即可直接开箱出单科或卷一/卷二/主观题整卷**；同时提供**两种可选进阶方案**（不强制，老用户或已挂载索引时不再重复打扰）：
+1. **进阶方案 A｜法考本地增强私库**：若本地存有个人学习用全套 9 册指导用书、案例分析指导用书上下册或历年真题 PDF，可运行 `scripts/build_local_index.py --guides-dir ... --past-exams-dir ...` 一键构建私有索引，解锁全 9 册九大本按页切片、官方案例结构召回与历年真题防撞车查重。
 2. **进阶方案 B｜法学本科课程个性化私库**：若用于高校本科课程出题/复习，只需把课程教学大纲、教师 PPT 讲义（PDF/DOCX/MD/TXT）、指定教材或往届本校期末卷放入本地目录，运行 `scripts/build_local_index.py --course-dir ... --course-name "<课程名>"`，即可严格锁定课堂章节与任课教师学派倾向，生成名词解释、概念辨析、法条评析、简答、案例与论述全题型期末卷。
 
 ## 交互入口：快慢双通道
@@ -39,9 +39,9 @@ version: 0.9.1
 - 首次使用或遇到报错时，运行 `python "<skill_dir>/scripts/doctor.py"` 确认环境与知识骨架就绪。
 - **强制语料锚定（防止脱离大纲与真题）**：每次开题前必须运行语料检索脚本召回 2026 官方大纲考点、高频命题 DNA（陷阱/事实变量/辅导书勘误警示）及（若本机已建私库）指导案例结构、九大本页码与历年真题风格样例：
   ```powershell
-  python "<skill_dir>/scripts/query_corpus.py" --subject <民法|商法|知识产权法|经济法|环境资源法|劳动与社会保障法> --keyword "<考点词>"
+  python "<skill_dir>/scripts/query_corpus.py" --subject <刑法|刑诉|行政法|民法|商法|知产|经济法|环境法|劳动法|民诉|理论法|三国法|卷一|卷二> --keyword "<考点词>"
   ```
-  - 无本地私有 PDF 索引时，脚本自动平滑使用内置开源 `knowledge/` 广义民商法（6 科）知识骨架，零配置开箱即用；
+  - 无本地私有 PDF 索引时，脚本自动平滑使用内置开源 `knowledge/` 全 18 科（7 大知识包）知识骨架，零配置开箱即用；
   - 有本地私有 PDF 索引且需翻阅九大本扫描页时，可用 `--slice-chapter "<章名关键词>" --slice-out "<工作区临时切片.pdf>"` 按页码切出 3–8 页视觉精读。
   - **本科课程个性化私库**：若用户提供任课教师大纲、课件 PPT（PDF/DOCX/MD/TXT）、指定教材或往届本校期末卷，可用 `build_local_index.py --course-dir "<课程资料目录>" --course-name "<课程名>" --out-db "<工作区>/index/course.sqlite"` 建课程专属私库，再用 `query_corpus.py --course-only --private-index ...` 精准锚定课堂重点。
 - 读取 `references/source-grading.md`，在工作区登记本次使用的 `materials_inventory.json`。
@@ -80,7 +80,7 @@ python "<skill_dir>/scripts/export_docx.py" --questions "<workspace>/questions.j
 
 ## 参考文档索引（按需加载）
 
-- 内置广义民商法开源知识骨架（6 科开箱即用）：`knowledge/civil_commercial_syllabus_2026.json`、`knowledge/civil_commercial_exam_dna.json`
+- 内置全 18 科开源知识骨架（7 大知识包开箱即用）：`knowledge/*_syllabus_2026.json`、`knowledge/*_exam_dna.json`（涵盖 `civil_commercial`、`criminal`、`criminal_procedure`、`administrative`、`civil_procedure`、`theory`、`international`）
 - 环境自检与语料检索脚本：`scripts/doctor.py`、`scripts/query_corpus.py`、`scripts/build_local_index.py`
 - 零幻觉法源 100% 核验协议：`references/statutory-verification-protocol.md`
 - 材料分级与权限规则：`references/source-grading.md`

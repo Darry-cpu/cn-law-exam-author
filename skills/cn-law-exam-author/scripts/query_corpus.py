@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-Unified Corpus Retrieval Script for cn-law-exam-author.
-Works OUT-OF-THE-BOX for any GitHub user (zero private PDFs needed) by querying built-in
-open-source Civil & Commercial knowledge packs (knowledge/), and automatically enriches
-results if an optional local private SQLite index is present!
+Unified Corpus Retrieval Script for cn-law-exam-author (Full 18-Subject v1.0.0).
+Works OUT-OF-THE-BOX for any GitHub user (zero private PDFs needed) by querying all 7 built-in
+open-source 2026 Bar Exam knowledge packs (covering all 18 official subjects), and automatically
+enriches results if an optional local private SQLite index is present!
 
 Zero external dependencies for search (Python stdlib only).
 Optional --slice-chapter uses pypdf to extract 3-8 scanned pages from user's local Nine-Volume PDF.
@@ -15,26 +15,63 @@ import os
 import sqlite3
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 
 
 SKILL_ROOT = Path(__file__).resolve().parent.parent
 KNOWLEDGE_DIR = SKILL_ROOT / "knowledge"
 
-SUBJECT_ALIASES = {
-    "civil": "civil", "民法": "civil",
-    "commercial": "commercial", "商法": "commercial",
-    "ip": "ip", "知产": "ip", "知识产权": "ip", "知识产权法": "ip",
-    "economic": "economic", "经济": "economic", "经济法": "economic",
-    "environmental": "environmental", "环境": "environmental", "环境法": "environmental", "环境资源法": "environmental",
-    "labor": "labor", "劳动": "labor", "劳动法": "labor", "劳动与社会保障法": "labor",
+SUBJECT_ALIASES: Dict[str, Set[str]] = {
+    # Broad Civil & Commercial (6)
+    "civil": {"civil"}, "民法": {"civil"},
+    "commercial": {"commercial"}, "商法": {"commercial"},
+    "ip": {"ip"}, "知产": {"ip"}, "知识产权": {"ip"}, "知识产权法": {"ip"},
+    "economic": {"economic"}, "经济": {"economic"}, "经济法": {"economic"},
+    "environmental": {"environmental"}, "环境": {"environmental"}, "环境法": {"environmental"}, "环境资源法": {"environmental"},
+    "labor": {"labor"}, "劳动": {"labor"}, "劳动法": {"labor"}, "劳动与社会保障法": {"labor"},
+    "民商法": {"civil", "commercial", "ip", "economic", "environmental", "labor"},
+    "广义民商法": {"civil", "commercial", "ip", "economic", "environmental", "labor"},
+    "商经知": {"commercial", "ip", "economic", "environmental", "labor"},
+    # Criminal & Procedure (4)
+    "criminal": {"criminal"}, "刑法": {"criminal"},
+    "criminal_procedure": {"criminal_procedure"}, "刑诉": {"criminal_procedure"}, "刑事诉讼法": {"criminal_procedure"},
+    "administrative": {"administrative"}, "行政": {"administrative"}, "行政法": {"administrative"}, "行政法与行政诉讼法": {"administrative"},
+    "civil_procedure": {"civil_procedure"}, "民诉": {"civil_procedure"}, "民事诉讼法": {"civil_procedure"}, "民事诉讼法与仲裁制度": {"civil_procedure"}, "仲裁法": {"civil_procedure"},
+    # Theory Law Cluster (5)
+    "xi_thought": {"xi_thought"}, "习法": {"xi_thought"}, "习近平法治思想": {"xi_thought"},
+    "jurisprudence": {"jurisprudence"}, "法理": {"jurisprudence"}, "法理学": {"jurisprudence"},
+    "constitutional": {"constitutional"}, "宪法": {"constitutional"},
+    "legal_history": {"legal_history"}, "法史": {"legal_history"}, "法制史": {"legal_history"}, "中国法律史": {"legal_history"},
+    "judicial_ethics": {"judicial_ethics"}, "司职": {"judicial_ethics"}, "职业道德": {"judicial_ethics"}, "司法制度和法律职业道德": {"judicial_ethics"},
+    "theory": {"xi_thought", "jurisprudence", "constitutional", "legal_history", "judicial_ethics"},
+    "理论法": {"xi_thought", "jurisprudence", "constitutional", "legal_history", "judicial_ethics"},
+    "理论法学": {"xi_thought", "jurisprudence", "constitutional", "legal_history", "judicial_ethics"},
+    # International Trio (3)
+    "intl_public": {"intl_public"}, "国公": {"intl_public"}, "国际公法": {"intl_public"}, "国际法": {"intl_public"},
+    "intl_private": {"intl_private"}, "国私": {"intl_private"}, "国际私法": {"intl_private"},
+    "intl_economic": {"intl_economic"}, "国经": {"intl_economic"}, "国际经济法": {"intl_economic"},
+    "international": {"intl_public", "intl_private", "intl_economic"},
+    "三国法": {"intl_public", "intl_private", "intl_economic"},
+    # Exam Paper Clusters
+    "卷一": {"xi_thought", "jurisprudence", "constitutional", "legal_history", "judicial_ethics", "criminal", "criminal_procedure", "administrative", "intl_public"},
+    "卷二": {"civil", "commercial", "ip", "economic", "environmental", "labor", "civil_procedure", "intl_private", "intl_economic"},
 }
 
 
-def norm_subject(s: Optional[str]) -> Optional[str]:
+def norm_subjects(s: Optional[str]) -> Optional[Set[str]]:
     if not s:
         return None
-    return SUBJECT_ALIASES.get(s.strip().lower(), SUBJECT_ALIASES.get(s.strip(), s.strip()))
+    raw = s.strip()
+    if raw.lower() in SUBJECT_ALIASES:
+        return SUBJECT_ALIASES[raw.lower()]
+    if raw in SUBJECT_ALIASES:
+        return SUBJECT_ALIASES[raw]
+    # Support comma/space separated multiple subjects
+    parts = [p.strip() for p in raw.replace("，", ",").split(",") if p.strip()]
+    out: Set[str] = set()
+    for p in parts:
+        out.update(SUBJECT_ALIASES.get(p.lower(), SUBJECT_ALIASES.get(p, {p})))
+    return out or None
 
 
 def find_private_db(explicit: Optional[str]) -> Optional[Path]:
@@ -44,20 +81,20 @@ def find_private_db(explicit: Optional[str]) -> Optional[Path]:
     env_p = os.environ.get("CN_LAW_PRIVATE_INDEX")
     if env_p and Path(env_p).exists():
         return Path(env_p)
-    # Check conventional sibling workspace path (portable)
-    candidates = [
-        SKILL_ROOT.parent / "cn-law-exam-workspace" / "index" / "civil_commercial_private.sqlite",
-        Path.home() / ".gemini" / "antigravity" / "scratch" / "cn-law-exam-workspace" / "index" / "civil_commercial_private.sqlite",
+    # Check conventional sibling workspace paths (prefer full 18-subject index, fallback to civil_commercial)
+    bases = [
+        SKILL_ROOT.parent / "cn-law-exam-workspace" / "index",
+        Path.home() / ".gemini" / "antigravity" / "scratch" / "cn-law-exam-workspace" / "index",
     ]
-    for c in candidates:
-        if c.exists():
-            return c
+    for base in bases:
+        for fname in ("full_18_subjects_private.sqlite", "bar_private.sqlite", "civil_commercial_private.sqlite"):
+            c = base / fname
+            if c.exists():
+                return c
     return None
 
 
 def search_builtin_knowledge(keyword: str, subject: Optional[str]) -> Dict[str, Any]:
-    syl_path = KNOWLEDGE_DIR / "civil_commercial_syllabus_2026.json"
-    dna_path = KNOWLEDGE_DIR / "civil_commercial_exam_dna.json"
     result: Dict[str, Any] = {
         "syllabus_matches": [],
         "statute_matches": [],
@@ -66,12 +103,12 @@ def search_builtin_knowledge(keyword: str, subject: Optional[str]) -> Dict[str, 
     }
 
     kws = [k.strip() for k in keyword.replace("，", " ").replace(",", " ").split() if k.strip()]
+    nsubs = norm_subjects(subject)
 
-    nsub = norm_subject(subject)
-    if syl_path.exists():
+    for syl_path in sorted(KNOWLEDGE_DIR.glob("*_syllabus_2026.json")):
         syl = json.loads(syl_path.read_text(encoding="utf-8"))
         for s in syl.get("subjects", []):
-            if nsub and nsub != s["subject_code"]:
+            if nsubs and s["subject_code"] not in nsubs:
                 continue
             for ch in s.get("chapters", []):
                 ch_blob = ch["title"] + " " + " ".join(ch.get("basic_requirements", [])) + " " + " ".join(
@@ -86,6 +123,7 @@ def search_builtin_knowledge(keyword: str, subject: Optional[str]) -> Dict[str, 
                     ] or [{"section": f"{sec['section_no']} {sec['title']}", "topics": sec.get("topics_text", "")[:140]} for sec in ch.get("sections", [])[:3]]
                     result["syllabus_matches"].append({
                         "subject": s["subject"],
+                        "subject_code": s["subject_code"],
                         "chapter": f"{ch['chapter_no']} {ch['title']}",
                         "part": ch.get("part"),
                         "score": score,
@@ -93,17 +131,25 @@ def search_builtin_knowledge(keyword: str, subject: Optional[str]) -> Dict[str, 
                         "matched_sections": matched_secs[:5],
                     })
             for st in s.get("appendix_statutes", []):
-                if any(k in (st["title"] + " " + st.get("meta", "")) for k in kws):
-                    result["statute_matches"].append({"subject": s["subject"], "title": st["title"], "doc_number": st.get("doc_number")})
+                if not kws or any(k in (st["title"] + " " + (st.get("meta") or "")) for k in kws):
+                    if kws:
+                        result["statute_matches"].append({
+                            "subject": s["subject"],
+                            "title": st["title"],
+                            "doc_number": st.get("doc_number"),
+                        })
 
-        result["syllabus_matches"].sort(key=lambda x: -x["score"])
-        result["syllabus_matches"] = result["syllabus_matches"][:5]
+    result["syllabus_matches"].sort(key=lambda x: -x["score"])
+    result["syllabus_matches"] = result["syllabus_matches"][:8]
+    result["statute_matches"] = result["statute_matches"][:12]
 
-    if dna_path.exists():
+    for dna_path in sorted(KNOWLEDGE_DIR.glob("*_exam_dna.json")):
         dna = json.loads(dna_path.read_text(encoding="utf-8"))
-        result["prep_book_errata_warnings"] = dna.get("prep_book_errata_warnings", [])
+        pack_subjects = {mod.get("subject") for mod in dna.get("topic_modules", [])}
+        if not nsubs or (nsubs & pack_subjects):
+            result["prep_book_errata_warnings"].extend(dna.get("prep_book_errata_warnings", []))
         for mod in dna.get("topic_modules", []):
-            if nsub and nsub != mod["subject"]:
+            if nsubs and mod.get("subject") not in nsubs:
                 continue
             blob = json.dumps(mod, ensure_ascii=False)
             score = sum(1 for k in kws if k in blob)
@@ -111,9 +157,9 @@ def search_builtin_knowledge(keyword: str, subject: Optional[str]) -> Dict[str, 
                 m_copy = dict(mod)
                 m_copy["_score"] = score
                 result["exam_dna_matches"].append(m_copy)
-        result["exam_dna_matches"].sort(key=lambda x: -x["_score"])
-        result["exam_dna_matches"] = result["exam_dna_matches"][:5]
 
+    result["exam_dna_matches"].sort(key=lambda x: -x["_score"])
+    result["exam_dna_matches"] = result["exam_dna_matches"][:6]
     return result
 
 
@@ -121,14 +167,13 @@ def search_private_db(db_path: Path, keyword: str, subject: Optional[str], limit
     conn = sqlite3.connect(str(db_path))
     cur = conn.cursor()
     kws = [k.strip() for k in keyword.replace("，", " ").replace(",", " ").split() if k.strip()]
+    nsubs = norm_subjects(subject)
 
-    nsub = norm_subject(subject)
-    # 1. Nine-volume TOC hits
     toc_hits = []
     if not course_only:
         toc_rows = cur.execute("SELECT subject, pdf_filename, pdf_offset, chapter_title, book_start_page, book_end_page FROM nine_vol_toc").fetchall()
         for r in toc_rows:
-            if nsub and nsub != r[0]:
+            if nsubs and r[0] not in nsubs:
                 continue
             if any(k in r[3] for k in kws) or not kws:
                 toc_hits.append({
@@ -139,14 +184,14 @@ def search_private_db(db_path: Path, keyword: str, subject: Optional[str], limit
                     "pdf_pages": f"{r[4] + r[2]}-{r[5] + r[2]}",
                 })
 
-    # 2. LIKE-based substring search (reliable for Chinese CJK without external tokenizer)
     where_clauses = []
     params: List[Any] = []
     if course_only:
         where_clauses.append("doc_group = 'course_material'")
-    elif nsub:
-        where_clauses.append("(subject = ? OR subject = 'civil_commercial' OR doc_group = 'course_material')")
-        params.append(nsub)
+    elif nsubs:
+        placeholders = ",".join("?" for _ in nsubs)
+        where_clauses.append(f"(subject IN ({placeholders}) OR subject IN ('civil_commercial','criminal_综合','all') OR doc_group = 'course_material')")
+        params.extend(sorted(nsubs))
 
     if kws:
         kw_sql = " OR ".join(["(title LIKE ? OR content LIKE ?)"] * len(kws))
@@ -156,7 +201,7 @@ def search_private_db(db_path: Path, keyword: str, subject: Optional[str], limit
 
     where_sql = " WHERE " + " AND ".join(where_clauses) if where_clauses else ""
     rows = cur.execute(
-        f"SELECT doc_group, source_type, year, subject, title, page_ref, source_file, content FROM docs {where_sql} LIMIT 100",
+        f"SELECT doc_group, source_type, year, subject, title, page_ref, source_file, content FROM docs {where_sql} LIMIT 120",
         params,
     ).fetchall()
 
@@ -236,9 +281,9 @@ def slice_nine_vol(db_path: Path, chapter_kw: str, out_pdf: Path, max_pages: int
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Query built-in Civil/Commercial knowledge + optional local private index")
-    parser.add_argument("--keyword", default="", help="Topic keywords (space-separated), e.g. '担保 追偿' or '减资 股东'")
-    parser.add_argument("--subject", default=None, help="Filter subject: civil/民法 or commercial/商法")
+    parser = argparse.ArgumentParser(description="Query built-in 18-subject 2026 Bar Exam knowledge + optional local private index")
+    parser.add_argument("--keyword", default="", help="Topic keywords (space-separated), e.g. '共同担保', '正当防卫', '行政复议前置', '涉外仲裁'")
+    parser.add_argument("--subject", default=None, help="Filter subject (any of 18 subjects or cluster: 刑法/刑诉/行政法/民法/商法/民诉/理论法/三国法/卷一/卷二)")
     parser.add_argument("--limit", type=int, default=4, help="Max hits per private category")
     parser.add_argument("--private-index", default=None, help="Optional path to local private SQLite index")
     parser.add_argument("--course-only", action="store_true", help="Only return undergrad course materials from private index (skip bar exam guides)")
@@ -265,7 +310,7 @@ def main() -> int:
     else:
         output["private_corpus"] = {
             "private_index_active": False,
-            "note": "未检测到本地私有 PDF 索引，已平滑使用内置开源民商法知识骨架（2026大纲＋高频命题DNA），可开箱即用。"
+            "note": "未检测到本地私有 PDF 索引，已平滑使用内置开源全 18 科知识骨架（2026大纲＋高频命题DNA），可开箱即用。"
         }
 
     print(json.dumps(output, ensure_ascii=False, indent=2))

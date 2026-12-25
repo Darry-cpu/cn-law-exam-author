@@ -421,7 +421,93 @@ def main():
         assert "https://www.court.gov.cn/fabu/xiangqing/282721.html" in t_text and "版本/时效" in t_text
     print("  [OK] 未审完拦截正式出卷（仅允许试制稿）且教师卷附法条版本与官方链接通过")
 
-    print("\nALL 30 REGRESSION TESTS PASSED!")
+    # R29: All 7 open-source knowledge packs (all 18 official subjects) load cleanly via doctor.py & query_corpus.py
+    skill_root = Path(__file__).resolve().parent.parent
+    r_doc = subprocess.run([sys.executable, str(skill_root / "scripts" / "doctor.py")], capture_output=True, text=True)
+    assert r_doc.returncode == 0 and "18门官方科目" in r_doc.stdout, f"Doctor failed: {r_doc.stdout} {r_doc.stderr}"
+    for subj_q, kw_q in [
+        ("刑法", "正当防卫"),
+        ("刑事诉讼法", "非法证据"),
+        ("行政法", "行政复议"),
+        ("民事诉讼法", "仲裁"),
+        ("理论法", "宪法"),
+        ("三国法", "外国国家豁免法"),
+    ]:
+        r_qq = subprocess.run([sys.executable, str(skill_root / "scripts" / "query_corpus.py"), "--subject", subj_q, "--keyword", kw_q], capture_output=True, text=True)
+        assert r_qq.returncode == 0 and "syllabus_matches" in r_qq.stdout and "exam_dna_matches" in r_qq.stdout, f"Query failed for {subj_q}: {r_qq.stderr}"
+    print("  [OK] 全18科（7大知识包）doctor体检与多学科语料检索闭环通过")
+
+    # R30: --strict-syllabus recognizes statutes across all newly added subjects (刑法/刑诉/行政复议/仲裁/外国国家豁免法)
+    e_multi = copy.deepcopy(evs) + [
+        {
+            "evidence_id": "EV_ADM_23", "evidence_type": "statute", "issuing_authority": "全国人大常委会",
+            "title": "中华人民共和国行政复议法", "article_ref": "第23条", "promulgation_date": "2023-09-01",
+            "effective_date": "2024-01-01", "expiry_or_replaced_date": None, "status": "in_force",
+            "verified_at": "2026-12-26", "verification_method": "pkulaw_mcp_fulltext", "verbatim_quote": True,
+            "source_url": "https://www.pkulaw.com/chl/demo_admin23.html#tiao_23",
+            "text_excerpt": "第二十三条 有下列情形之一的，申请人应当先向行政复议机关申请行政复议...",
+        },
+        {
+            "evidence_id": "EV_IMM_7", "evidence_type": "statute", "issuing_authority": "全国人大常委会",
+            "title": "中华人民共和国外国国家豁免法", "article_ref": "第7条", "promulgation_date": "2023-09-01",
+            "effective_date": "2024-01-01", "expiry_or_replaced_date": None, "status": "in_force",
+            "verified_at": "2026-12-26", "verification_method": "pkulaw_mcp_fulltext", "verbatim_quote": True,
+            "source_url": "https://www.pkulaw.com/chl/demo_imm7.html#tiao_7",
+            "text_excerpt": "第七条 外国国家与包括中华人民共和国在内的其他国家的组织或者个人进行的商业活动...",
+        },
+    ]
+    q_adm = copy.deepcopy(q0)
+    q_adm["id"] = "Q_ADM_SYL"
+    q_adm["evidence_refs"] = ["EV_ADM_23", "EV_IMM_7"]
+    q_adm["reasoning"] = "依第23条与第7条分析。"
+    for o in q_adm["options"]:
+        o["rationale"] = "依第23条分析。"
+    errs_syl, _ = validate_batch([q_adm], mats, e_multi, strict_syllabus=True)
+    assert not errs_syl, f"Multi-subject strict_syllabus failed: {errs_syl}"
+    print("  [OK] 严格大纲模式跨18科法规附录识别（行政复议法/外国国家豁免法）通过")
+
+    # R31: Criminal law viewpoint_showcase with explicit doctrine premise PASSES
+    q_crim_vp = copy.deepcopy(q0)
+    q_crim_vp["id"] = "Q_CRIM_VP"
+    q_crim_vp["controversy_status"] = "viewpoint_showcase"
+    q_crim_vp["viewpoint_alignment"] = "按照具体符合说，打击错误构成故意杀人未遂与过失致人死亡的想象竞合"
+    q_crim_vp["stem"] = "2025年4月1日，甲意图射杀乙，瞄准乙开枪却因枪法失误打偏击中一旁的丙致丙死亡。按照具体符合说，关于甲的刑事责任，下列哪一选项是正确的？"
+    errs_vp, _ = validate_batch([q_crim_vp], mats, evs)
+    assert not errs_vp, f"Criminal viewpoint_showcase failed: {errs_vp}"
+    print("  [OK] 刑法观点展示题（显式给定学说前提）校验通过")
+
+    # R32: Criminal stem legal-conclusion spoiler blocked
+    q_crim_sp = copy.deepcopy(q0)
+    q_crim_sp["stem"] = "2025年5月1日，甲持刀行凶，乙反击致甲重伤，乙的行为构成正当防卫。关于乙的刑事责任，下列说法正确的是："
+    expect_fail("刑法题干法律定性剧透拦截", [q_crim_sp], mats, evs, "命中剧透表述")
+
+    # R33: International treaty evidence (CISG / un.org or pkulaw.com) PASSES
+    e_cisg = copy.deepcopy(evs) + [{
+        "evidence_id": "EV_CISG_25", "evidence_type": "international_treaty", "issuing_authority": "联合国国际贸易法委员会",
+        "title": "联合国国际货物销售合同公约", "article_ref": "第25条", "promulgation_date": "1980-04-11",
+        "effective_date": "1988-01-01", "expiry_or_replaced_date": None, "status": "in_force",
+        "verified_at": "2026-12-26", "verification_method": "official_web_fetch", "verbatim_quote": True,
+        "source_url": "https://uncitral.un.org/en/texts/salegoods/conventions/sale_of_goods/cisg",
+        "text_excerpt": "第二十五条 一方当事人违反合同的结果，如使另一方当事人蒙受损害，以致于实际上剥夺了他根据合同规定有权期待得到的东西，即为根本违反合同...",
+    }]
+    q_cisg = copy.deepcopy(q0)
+    q_cisg["id"] = "Q_CISG"
+    q_cisg["evidence_refs"] = ["EV_CISG_25"]
+    q_cisg["reasoning"] = "依第25条根本违约标准分析。"
+    for o in q_cisg["options"]:
+        o["rationale"] = "依第25条分析。"
+    errs_cisg, _ = validate_batch([q_cisg], mats, e_cisg)
+    assert not errs_cisg, f"International treaty evidence failed: {errs_cisg}"
+    print("  [OK] 国际条约证据类型（CISG / un.org）核验放行通过")
+
+    # R34: NINE_VOL_TOC covers all 9 official books (all 18 subjects)
+    from build_local_index import NINE_VOL_TOC
+    covered_books = {row[1] for row in NINE_VOL_TOC}
+    covered_subjs = {row[0] for row in NINE_VOL_TOC}
+    assert len(covered_books) == 9 and len(covered_subjs) == 18, f"TOC coverage incomplete: books={len(covered_books)}, subjs={len(covered_subjs)}"
+    print("  [OK] 九大本全9册/全18科页码映射完整度检查通过")
+
+    print("\nALL 36 REGRESSION TESTS PASSED!")
     return 0
 
 
