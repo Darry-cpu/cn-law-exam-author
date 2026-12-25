@@ -6,8 +6,8 @@
 
 1. **阶段 A：全卷蓝图与考点分配矩阵（Topic Matrix）**
    - 先制定 `blueprint.json` 与全卷考点分配表，把 38 题（或更多）的 `topic_id`、`question_type`、拟改编真实案例与核心法源提前排布，确保全卷考点零撞车、不重复考查同一要件组合。
-2. **阶段 B：集中拉齐法源证据包与真实案例池**
-   - 按考点矩阵，批量调用 `pkulaw-search`（`get_law_article` / `get_law_articles_by_range` / `get_law_article_history` / `search_cases_by_keyword`），一次性补齐 `verified_evidence_store.json` 与真实案例池。
+2. **阶段 B：集中拉齐现行法源证据包与真实案例池**
+   - 按考点矩阵，批量调用 `pkulaw-search`（`get_law_article` / `get_law_articles_by_range` / `verify_law_citations` / `search_cases_by_keyword`），一次性补齐 `verified_evidence_store.json` 与真实案例池。
 3. **阶段 C：按题型分块生成与落盘合并**
    - 建议每块 **8–10 道客观题** 或 **2–3 道案例题**，逐块生成并写入 `pilot/chunks/`，完成后由脚本合并为统一的 `questions.json`：
      - `chunk_single_1.json`（单选 1–10）、`chunk_single_2.json`（单选 11–20）
@@ -18,7 +18,7 @@
    - 合并后先跑一次全量 `validate_exam.py`，确保跨块零重复、零双链污染、零多选/不定项答案数违规；
    - 按题型将脱敏盲审包拆分为 3–4 份（单选包、多选＋不定项包、案例包），**并行调起多个无历史上下文的 Blind Solver 子 Agent** 同时独立盲审，汇总全部盲审意见统一修订后再复跑 L1。
 5. **阶段 E：整卷白名单导出与自动化防泄题断言**
-   - 运行 `export_docx.py` 一次性输出全卷三类独立 Word 文档（一、单选；二、多选；三、不定项；四、简答；五、案例分析；六、论述），自动完成学生卷防泄题断言。
+   - 运行 `export_docx.py --release-mode formal` 一次性输出全卷三类独立 Word 文档（完整支持全部 9 类题型：单选、多选、不定项、名词解释、概念辨析、法条评析、简答、案例分析、论述），自动复验 L1/L2 并完成学生卷防泄题断言。
 
 ## 2. 不定项选择题共用案情字段约定
 

@@ -9,9 +9,10 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
-from validate_exam import validate_batch, compute_fact_hash
-from export_docx import export_student_docx, export_teacher_docx, assert_student_docx_clean, check_formal_readiness
+from validate_exam import validate_batch, compute_fact_hash, check_formal_readiness
+from export_docx import export_student_docx, export_teacher_docx, export_audit_docx, assert_student_docx_clean
 from docx import Document
+import json
 import subprocess
 
 
@@ -336,7 +337,7 @@ def main():
     q_out = copy.deepcopy(q0)
     q_out["evidence_refs"] = ["EV_OUT_LOCAL"]
     errs_out, _ = validate_batch([q_out], mats, e_out, strict_syllabus=True)
-    assert errs_out and any("未匹配2026广义民商法大纲附录法规目录" in e for e in errs_out), f"Strict syllabus failed: {errs_out}"
+    assert errs_out and any("未匹配2026年法考官方大纲（全18科）附录法规目录" in e for e in errs_out), f"Strict syllabus failed: {errs_out}"
     print("  [OK] 严格大纲模式拦截超纲地方性法规")
 
     # R23: Undergraduate --course-dir private index build + query round-trip
@@ -407,7 +408,7 @@ def main():
     # Modify key fact without re-review!
     q_stale = copy.deepcopy(q_reviewed)
     q_stale["stem"] = q_stale["stem"].replace("在同一份《担保合同》的担保人栏分别签字并按指印", "分别单独签订了两份担保合同")
-    expect_fail("改了关键事实却没重审拦截（L1）", [q_stale], mats, evs, "改了关键事实却没重审")
+    expect_fail("改了关键事实却没重审拦截（L1）", [q_stale], mats, evs, "改了关键事实或答案却没重审")
     assert check_formal_readiness([q_stale]), "Formal export failed to block stale reviewed question!"
     print("  [OK] 改了关键事实却没重审拦截（正式出卷门禁）")
 
@@ -507,7 +508,189 @@ def main():
     assert len(covered_books) == 9 and len(covered_subjs) == 18, f"TOC coverage incomplete: books={len(covered_books)}, subjs={len(covered_subjs)}"
     print("  [OK] 九大本全9册/全18科页码映射完整度检查通过")
 
-    print("\nALL 36 REGRESSION TESTS PASSED!")
+    # R35: Blind-review answer tampering & fake matched:true blocked in BOTH L1 and formal export
+    q_fake_match = copy.deepcopy(q_reviewed)
+    q_fake_match["blind_review"]["solver_answer"] = ["B"]  # disagrees with answer ["A"] despite matched=True!
+    expect_fail("盲审假通过（solver_answer与answer不一致）拦截", [q_fake_match], mats, evs, "盲审答案与标准答案不一致")
+    assert check_formal_readiness([q_fake_match]), "Formal gate missed solver_answer mismatch!"
+
+    q_flip_ans = copy.deepcopy(q_reviewed)
+    q_flip_ans["answer"] = ["B"]
+    q_flip_ans["options"][0]["is_correct"] = False
+    q_flip_ans["options"][1]["is_correct"] = True
+    q_flip_ans["blind_review"]["solver_answer"] = ["B"]  # Even if attacker fakes solver_answer too, fact+answer hash catches it!
+    expect_fail("盲审后篡改标准答案与solver_answer未重审拦截", [q_flip_ans], mats, evs, "改了关键事实或答案却没重审")
+
+    q_trivial = copy.deepcopy(q_reviewed)
+    q_trivial["difficulty"] = "hard"
+    q_trivial["knowledge_hops"] = 3
+    q_trivial["blind_review"]["reviewed_fact_hash"] = compute_fact_hash(q_trivial)
+    q_trivial["blind_review"]["is_trivial_statute_recital"] = True
+    expect_fail("盲审判定直白法条复述题禁出中高难正式卷拦截", [q_trivial], mats, evs, "直白法条复述题")
+
+    # R36: export_docx.py --release-mode formal directly blocks L1 errors even if blind_review hash matches!
+    with tempfile.TemporaryDirectory() as td:
+        td_p = Path(td)
+        q_bad_l1 = copy.deepcopy(q_reviewed)
+        q_bad_l1["situation_dates"] = [{"event": "早于施行日", "date": "2020-01-01"}]
+        q_bad_l1["blind_review"]["reviewed_fact_hash"] = compute_fact_hash(q_bad_l1)
+        (td_p / "q.json").write_text(json.dumps([q_bad_l1], ensure_ascii=False), encoding="utf-8")
+        (td_p / "m.json").write_text(json.dumps(mats, ensure_ascii=False), encoding="utf-8")
+        (td_p / "e.json").write_text(json.dumps(evs, ensure_ascii=False), encoding="utf-8")
+        (td_p / "b.json").write_text(json.dumps({"blueprint_id": "BP1", "title": "测试卷", "knowledge_cutoff": "2026-06-01", "exam_conditions": {"book_policy": "closed_book", "duration_minutes": 30, "total_points": 1}}, ensure_ascii=False), encoding="utf-8")
+        r_exp = subprocess.run([
+            sys.executable, str(skill_root / "scripts" / "export_docx.py"),
+            "--questions", str(td_p / "q.json"), "--materials", str(td_p / "m.json"),
+            "--evidence", str(td_p / "e.json"), "--blueprint", str(td_p / "b.json"),
+            "--out-dir", str(td_p / "out"), "--release-mode", "formal"
+        ], capture_output=True, text=True)
+        assert r_exp.returncode == 1 and "关键日期早于施行日" in r_exp.stderr, f"Formal export failed to enforce L1! {r_exp.returncode} {r_exp.stderr}"
+    print("  [OK] 正式出卷CLI强制联动L1校验（杜绝带指纹绕过L1）拦截通过")
+
+    # R37: Sub-article 第287条之二 vs 第287条 distinction + 合同第3条 no false-positive!
+    e_subart = copy.deepcopy(evs) + [{
+        "evidence_id": "EV_CR_287_2", "evidence_type": "statute", "issuing_authority": "全国人大常委会",
+        "title": "中华人民共和国刑法", "article_ref": "第287条之二", "promulgation_date": "2023-12-29",
+        "effective_date": "2024-03-01", "expiry_or_replaced_date": None, "status": "in_force",
+        "verified_at": "2026-12-26", "verification_method": "pkulaw_mcp_fulltext", "verbatim_quote": True,
+        "source_url": "https://www.pkulaw.com/chl/3b70bb09d2971662bdfb.html?way=mcp#tiao_287_2",
+        "text_excerpt": "第二百八十七条之二 明知他人利用信息网络实施犯罪，为其犯罪提供互联网接入、服务器托管、网络存储、通讯传输等技术支持...",
+    }]
+    q_sub_bad = copy.deepcopy(q0)
+    q_sub_bad["evidence_refs"] = ["EV_CR_287_2"]
+    q_sub_bad["reasoning"] = "依据《刑法》第287条（漏写之二）定罪。"
+    for o in q_sub_bad["options"]:
+        o["rationale"] = "依第287条之二判断。"
+    expect_fail("第X条之几子条号错引（第287条误替第287条之二）拦截", [q_sub_bad], mats, e_subart, "引文写错或漏核")
+
+    q_sub_ok = copy.deepcopy(q_sub_bad)
+    q_sub_ok["reasoning"] = "依据《刑法》第287条之二定罪，且双方所签合同第3条约定不阻却刑事责任。"
+    errs_sub_ok, _ = validate_batch([q_sub_ok], mats, e_subart)
+    assert not errs_sub_ok, f"Sub-article valid + 合同第3条 should pass! Got: {errs_sub_ok}"
+    print("  [OK] 第287条之二精准识别且不误报“合同第3条”通过")
+
+    # R38: Legal history channel passes for theory.history.* while blocking repealed PRC law smuggling!
+    e_hist = copy.deepcopy(evs) + [{
+        "evidence_id": "EV_HIST_TANG", "evidence_type": "historical_legal_source", "issuing_authority": "唐永徽律疏",
+        "title": "唐律疏议", "article_ref": "名例律·化外人相犯条", "promulgation_date": "0653-01-01",
+        "effective_date": "HISTORICAL", "expiry_or_replaced_date": None, "status": "in_force",
+        "verified_at": "2026-12-26", "verification_method": "human_verified_original", "verbatim_quote": True,
+        "source_url": "https://www.pkulaw.com/hist/tang_code",
+        "text_excerpt": "诸化外人同类自相犯者，各依本俗法；异类相犯者，以法律论。",
+    }]
+    q_hist = copy.deepcopy(q0)
+    q_hist["id"] = "Q_HIST_01"
+    q_hist["topic_id"] = "theory.history.ancient_to_song_yuan"
+    q_hist["situation_dates"] = [{"event": "唐永徽年间涉外案件审理", "date": "655年"}]
+    q_hist["evidence_refs"] = ["EV_HIST_TANG"]
+    q_hist["reasoning"] = "依《唐律疏议》化外人相犯原则，同国相犯依本俗法，异国相犯依唐律。"
+    for o in q_hist["options"]:
+        o["rationale"] = "依《唐律疏议》化外人相犯规则分析。"
+    errs_hist, _ = validate_batch([q_hist], mats, e_hist)
+    assert not errs_hist, f"Legal history question failed: {errs_hist}"
+
+    q_smuggle = copy.deepcopy(q0)
+    q_smuggle["topic_id"] = "civil.guarantee.recourse"
+    q_smuggle["evidence_refs"] = ["EV_HIST_TANG"]
+    expect_fail("正法科目借historical_legal_source偷渡旧法拦截", [q_smuggle], mats, e_hist, "仅限中国法律史")
+    print("  [OK] 中国法律史史料通道放行且严禁正法科目偷渡旧法通过")
+
+    # R39: Tightened --strict-syllabus blocks local rule containing national law name substring!
+    e_local_trick = copy.deepcopy(evs) + [{
+        "evidence_id": "EV_LOCAL_TRICK", "evidence_type": "statute", "issuing_authority": "某省人大常委会",
+        "title": "某省中华人民共和国刑法实施细则", "article_ref": "第1条", "promulgation_date": "2024-01-01",
+        "effective_date": "2024-03-01", "expiry_or_replaced_date": None, "status": "in_force",
+        "verified_at": "2026-12-26", "verification_method": "official_web_fetch", "verbatim_quote": True,
+        "source_url": "https://www.example.gov.cn/local/trick1.html",
+        "text_excerpt": "第一条 地方细则测试...",
+    }]
+    q_trick = copy.deepcopy(q0)
+    q_trick["evidence_refs"] = ["EV_LOCAL_TRICK"]
+    q_trick["reasoning"] = "依第1条。"
+    for o in q_trick["options"]:
+        o["rationale"] = "依第1条。"
+    errs_tr, _ = validate_batch([q_trick], mats, e_local_trick, strict_syllabus=True)
+    assert errs_tr and any("未匹配2026年法考官方大纲（全18科）" in e for e in errs_tr), f"Failed to block substring-trick local statute: {errs_tr}"
+    print("  [OK] 严格大纲收紧匹配成功拦截含国法子串的地方细则")
+
+    # R40: Weak-model quality guardrails (typo field, hard without hops, length giveaway, bare art in option, all-distractor absolute words)
+    q_typo = copy.deepcopy(q0)
+    q_typo["reasoning_hops"] = 3
+    expect_fail("弱模型字段拼写错误（reasoning_hops）拦截", [q_typo], mats, evs, "请改为 'knowledge_hops'")
+
+    q_hard_none = copy.deepcopy(q0)
+    q_hard_none["difficulty"] = "hard"
+    q_hard_none.pop("knowledge_hops", None)
+    expect_fail("hard题缺省knowledge_hops空值绕过拦截", [q_hard_none], mats, evs, "须显式填写 knowledge_hops >= 2")
+
+    q_wm_bad = copy.deepcopy(q0)
+    q_wm_bad["options"][0]["text"] = "周某依照第13条规定有权请求吴某按照各自承担份额的比例分担向债务人陈某不能追偿的部分且无需预先约定相互追偿"
+    q_wm_bad["options"][1]["text"] = "周某绝对无权向吴某追偿"
+    q_wm_bad["options"][2]["text"] = "周某一律不得要求分担"
+    q_wm_bad["options"][3]["text"] = "凡是未约定均不可追偿"
+    errs_wm, _ = validate_batch([q_wm_bad], mats, evs, strict_quality=True)
+    assert any("裸法条序号" in e for e in errs_wm) and any("选项长度泄密" in e for e in errs_wm) and any("明显绝对词" in e for e in errs_wm), f"Weak-model guards missed: {errs_wm}"
+    print("  [OK] 弱模型质量护栏（裸条号/长度泄密/全员绝对词）全部拦截通过")
+
+    # R41: Essay sub_questions exported + Table XML anti-leak + audit docx reviewed_fact_hash check
+    with tempfile.TemporaryDirectory() as td:
+        td_p = Path(td)
+        q_essay = copy.deepcopy(q_reviewed)
+        q_essay["id"] = "E01"
+        q_essay["question_type"] = "essay"
+        q_essay["sub_questions"] = ["（1）请论述法治体系的内涵。", "（2）请结合材料谈谈实施路径。"]
+        q_essay["options"] = []
+        q_essay["answer"] = ["略"]
+        q_essay["rubric"] = {"framework": "总-分-总", "book_policy": "closed_book", "no_double_penalty_rule": "不重复扣分", "criteria": [{"sub_question": "1", "issue": "论述", "max_points": 1.0, "full_credit": "完整", "partial_credit": "部分"}]}
+        p_es = td_p / "essay_student.docx"
+        p_au = td_p / "audit.docx"
+        wl = json.loads((skill_root / "templates" / "export-whitelist.json").read_text(encoding="utf-8"))
+        export_student_docx([q_essay], {"title": "论述测试", "exam_conditions": {"book_policy": "closed_book", "duration_minutes": 60}}, wl, p_es)
+        es_txt = "\n".join(p.text for p in Document(str(p_es)).paragraphs)
+        assert "（1）请论述法治体系的内涵。" in es_txt and "（2）请结合材料谈谈实施路径。" in es_txt
+        export_audit_docx([q_reviewed], {"blueprint_id": "BP1", "title": "试制", "knowledge_cutoff": "2026-06-01"}, {e["evidence_id"]: e for e in evs}, {m["material_id"]: m for m in mats}, p_au, release_mode="trial")
+        au_txt = "\n".join(p.text for p in Document(str(p_au)).paragraphs)
+        assert q_reviewed["blind_review"]["reviewed_fact_hash"] in au_txt and "试制稿" in au_txt
+        # Inject forbidden keyword into a Word TABLE and verify assert_student_docx_clean catches it!
+        d_tbl = Document()
+        tbl = d_tbl.add_table(rows=1, cols=1)
+        tbl.cell(0, 0).text = "隐藏在表格里的参考答案：选A"
+        p_tbl = td_p / "leak_table.docx"
+        d_tbl.save(str(p_tbl))
+        try:
+            assert_student_docx_clean(p_tbl, wl["student_paper_forbidden_keywords"])
+            raise AssertionError("Table leak was not caught!")
+        except RuntimeError as exc:
+            assert "ANTI-LEAK FAIL" in str(exc)
+    print("  [OK] 论述题子问渲染 + 表格XML防泄题 + 审校卷指纹与试制稿标识通过")
+
+    # R42: exam_kit.py scaffold -> mask (zero leak) -> stamp (auto hash & reject mismatch) round-trip
+    with tempfile.TemporaryDirectory() as td:
+        td_p = Path(td)
+        kit = str(skill_root / "scripts" / "exam_kit.py")
+        r_sc = subprocess.run([sys.executable, kit, "scaffold", "--mode", "bar_exam_mock", "--out-dir", str(td_p / "ws")], capture_output=True, text=True)
+        assert r_sc.returncode == 0 and (td_p / "ws" / "questions.json").exists()
+        (td_p / "q.json").write_text(json.dumps([q0], ensure_ascii=False), encoding="utf-8")
+        (td_p / "e.json").write_text(json.dumps(evs, ensure_ascii=False), encoding="utf-8")
+        r_mk = subprocess.run([sys.executable, kit, "mask", "--questions", str(td_p / "q.json"), "--evidence", str(td_p / "e.json"), "--out", str(td_p / "blind.json")], capture_output=True, text=True)
+        assert r_mk.returncode == 0
+        blind_raw = (td_p / "blind.json").read_text(encoding="utf-8")
+        assert "is_correct" not in blind_raw and "rationale" not in blind_raw and "material_refs" not in blind_raw
+        (td_p / "br_ok.json").write_text(json.dumps([{"question_id": "Q01", "solver_answer": ["A"], "is_unique_answer": True, "missing_facts": [], "difficulty_rating": 3, "is_trivial_statute_recital": False, "brief_reasoning": "唯一A"}], ensure_ascii=False), encoding="utf-8")
+        r_st = subprocess.run([sys.executable, kit, "stamp", "--questions", str(td_p / "q.json"), "--blind-report", str(td_p / "br_ok.json")], capture_output=True, text=True)
+        assert r_st.returncode == 0
+        q_stamped = json.loads((td_p / "q.json").read_text(encoding="utf-8"))
+        assert q_stamped[0]["review_status"] == "l2_blind_passed" and q_stamped[0]["blind_review"]["reviewed_fact_hash"] == compute_fact_hash(q_stamped[0])
+        assert not validate_batch(q_stamped, mats, evs)[0]
+    print("  [OK] exam_kit.py scaffold/mask(零泄答案)/stamp(自动指纹落盘) 全链路闭环通过")
+
+    # R43: query_corpus.py compact mode is strictly leaner than --full mode
+    r_cmp = subprocess.run([sys.executable, str(skill_root / "scripts" / "query_corpus.py"), "--subject", "刑法", "--keyword", "正当防卫"], capture_output=True, text=True)
+    r_ful = subprocess.run([sys.executable, str(skill_root / "scripts" / "query_corpus.py"), "--subject", "刑法", "--keyword", "正当防卫", "--full"], capture_output=True, text=True)
+    assert r_cmp.returncode == 0 and r_ful.returncode == 0 and len(r_cmp.stdout) < len(r_ful.stdout)
+    print(f"  [OK] query_corpus.py 精简输出省Token验证通过（compact={len(r_cmp.stdout)}B < full={len(r_ful.stdout)}B）")
+
+    print("\nALL 45 REGRESSION TESTS PASSED!")
     return 0
 
 

@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """
-Whitelist-based Word Exporter with Post-Export Anti-Leak Assertion.
+Whitelist-based Word Exporter with Full L1+L2 Gate & Post-Export Anti-Leak Assertion (v1.0.1).
 Generates 3 completely independent .docx artifacts:
   1. 01_学生卷.docx          (strictly built ONLY from allowed student fields)
-  2. 02_教师答案与评分表.docx  (answers, option rationales, evidence, rubrics)
-  3. 03_内部审校记录.docx      (materials, evidence versions, blind review, audit trail)
+  2. 02_教师答案与评分表.docx  (answers, option rationales, statute version+URL+verbatim, rubrics)
+  3. 03_内部审校记录.docx      (materials, evidence versions, blind review hash, audit trail)
 """
 
 import argparse
 import json
+import re
 import sys
 import zipfile
 from pathlib import Path
@@ -17,10 +18,10 @@ from typing import Any, Dict, List
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml.ns import qn
-from docx.shared import Pt, RGBColor
+from docx.shared import Pt
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from validate_exam import compute_fact_hash
+from validate_exam import check_formal_readiness, ensure_utf8_stdio, validate_batch
 
 
 def configure_chinese_doc(doc: Document) -> None:
@@ -28,7 +29,6 @@ def configure_chinese_doc(doc: Document) -> None:
     normal.font.name = "SimSun"
     normal._element.rPr.rFonts.set(qn("w:eastAsia"), "宋体")
     normal.font.size = Pt(10.5)
-    # Scrub core metadata
     cp = doc.core_properties
     cp.author = ""
     cp.comments = ""
@@ -91,16 +91,14 @@ def export_student_docx(
     )
     add_para_zh(doc, "说明：本卷仅供作答使用。法考专项模拟题与本科期末样题已分别标明模式与分值。")
 
-    # Group by all 9 supported question_types in standard exam order
-    singles = [q for q in questions if q["question_type"] == "single_choice"]
-    multis = [q for q in questions if q["question_type"] == "multi_choice"]
-    indefs = [q for q in questions if q["question_type"] == "indefinite_choice"]
-    terms = [q for q in questions if q["question_type"] == "term_definition"]
-    dists = [q for q in questions if q["question_type"] == "distinction"]
-    comms = [q for q in questions if q["question_type"] == "statute_commentary"]
-    shorts = [q for q in questions if q["question_type"] == "short_answer"]
-    cases = [q for q in questions if q["question_type"] == "case_analysis"]
-    essays = [q for q in questions if q["question_type"] == "essay"]
+    groups = {
+        qt: [q for q in questions if q["question_type"] == qt]
+        for qt in (
+            "single_choice", "multi_choice", "indefinite_choice",
+            "term_definition", "distinction", "statute_commentary",
+            "short_answer", "case_analysis", "essay",
+        )
+    }
 
     cn_nums = ["一", "二", "三", "四", "五", "六", "七", "八", "九"]
     sec_idx = 0
@@ -121,32 +119,11 @@ def export_student_docx(
                 add_para_zh(doc, q["shared_stem"], bold_prefix=f"【共用案情 {gid}】")
             mode_tag = "法考原创专项模拟" if q["mode"] == "bar_exam_mock" else "本科期末样题"
             pre_tag = f"·{q.get('baseline_year')}基准预研" if q.get("is_preresearch") else ""
-            add_para_zh(
-                doc,
-                f"{q['stem']}",
-                bold_prefix=f"{idx}. 【{mode_tag}{pre_tag}｜{q['points']:g}分】",
-            )
+            add_para_zh(doc, f"{q['stem']}", bold_prefix=f"{idx}. 【{mode_tag}{pre_tag}｜{q['points']:g}分】")
             for opt in q.get("options", []):
-                # WHITELIST ONLY: key + text
                 add_para_zh(doc, f"    {opt['key']}. {opt['text']}")
 
-    render_objective_group(
-        singles,
-        "单项选择题",
-        "作答要求：每题所设选项中只有一个正确选项，多选、错选或不选均不得分。",
-    )
-    render_objective_group(
-        multis,
-        "多项选择题",
-        "作答要求：每题所设选项中至少有两个正确选项，多选、少选、错选或不选均不得分。",
-    )
-    render_objective_group(
-        indefs,
-        "不定项选择题",
-        "作答要求：每题所设选项中至少有一个正确选项，多选、少选、错选或不选均不得分。",
-    )
-
-    def render_simple_subjective(items: List[Dict[str, Any]], heading: str, prefix_label: str, blank_lines: str = "\n\n") -> None:
+    def render_subjective_group(items: List[Dict[str, Any]], heading: str, prefix: str, ask_hdr: bool, blank: str) -> None:
         nonlocal sec_idx
         if not items:
             return
@@ -155,70 +132,60 @@ def export_student_docx(
         sec_idx += 1
         for idx, q in enumerate(items, 1):
             mode_tag = "法考原创专项模拟" if q["mode"] == "bar_exam_mock" else "本科期末样题"
-            add_para_zh(doc, f"{q['stem']}", bold_prefix=f"{prefix_label}{idx}. 【{mode_tag}｜{q['points']:g}分】")
-            for sq in q.get("sub_questions", []):
-                add_para_zh(doc, f"    {sq}")
-            add_para_zh(doc, blank_lines)
-
-    render_simple_subjective(terms, "名词解释", "", "\n")
-    render_simple_subjective(dists, "概念辨析题", "", "\n\n")
-    render_simple_subjective(comms, "法条评析题", "", "\n\n")
-    render_simple_subjective(shorts, "简答题", "", "\n\n")
-
-    if cases:
-        pts_sum = sum(float(x["points"]) for x in cases)
-        add_heading_zh(doc, f"{cn_nums[sec_idx]}、案例分析题（共 {len(cases)} 题，共 {pts_sum:g} 分）", level=2)
-        sec_idx += 1
-        for idx, q in enumerate(cases, 1):
-            mode_tag = "法考原创专项模拟" if q["mode"] == "bar_exam_mock" else "本科期末样题"
             pre_tag = f"·{q.get('baseline_year')}基准预研" if q.get("is_preresearch") else ""
-            add_para_zh(
-                doc,
-                f"{q['stem']}",
-                bold_prefix=f"案例 {idx}. 【{mode_tag}{pre_tag}｜{q['points']:g}分】",
-            )
-            add_para_zh(doc, "请根据案情回答以下问题：", bold_prefix="【问题】")
-            for sq in q.get("sub_questions", []):
-                add_para_zh(doc, f"    {sq}")
-            add_para_zh(doc, "\n\n")
+            add_para_zh(doc, f"{q['stem']}", bold_prefix=f"{prefix}{idx}. 【{mode_tag}{pre_tag}｜{q['points']:g}分】")
+            subs = q.get("sub_questions") or []
+            if subs:
+                if ask_hdr:
+                    add_para_zh(doc, "请根据案情回答以下问题：", bold_prefix="【问题】")
+                for sq in subs:
+                    add_para_zh(doc, f"    {sq}")
+            add_para_zh(doc, blank)
 
-    if essays:
-        pts_sum = sum(float(x["points"]) for x in essays)
-        add_heading_zh(doc, f"{cn_nums[sec_idx]}、论述题（共 {len(essays)} 题，共 {pts_sum:g} 分）", level=2)
-        sec_idx += 1
-        for idx, q in enumerate(essays, 1):
-            mode_tag = "法考原创专项模拟" if q["mode"] == "bar_exam_mock" else "本科期末样题"
-            add_para_zh(doc, f"{q['stem']}", bold_prefix=f"论述 {idx}. 【{mode_tag}｜{q['points']:g}分】")
-            add_para_zh(doc, "\n\n\n")
+    render_objective_group(groups["single_choice"], "单项选择题", "作答要求：每题所设选项中只有一个正确选项，多选、错选或不选均不得分。")
+    render_objective_group(groups["multi_choice"], "多项选择题", "作答要求：每题所设选项中至少有两个正确选项，多选、少选、错选或不选均不得分。")
+    render_objective_group(groups["indefinite_choice"], "不定项选择题", "作答要求：每题所设选项中至少有一个正确选项，多选、少选、错选或不选均不得分。")
+    render_subjective_group(groups["term_definition"], "名词解释", "", False, "\n")
+    render_subjective_group(groups["distinction"], "概念辨析题", "", False, "\n\n")
+    render_subjective_group(groups["statute_commentary"], "法条评析题", "", False, "\n\n")
+    render_subjective_group(groups["short_answer"], "简答题", "", False, "\n\n")
+    render_subjective_group(groups["case_analysis"], "案例分析题", "案例 ", True, "\n\n")
+    render_subjective_group(groups["essay"], "论述题", "论述 ", False, "\n\n\n")
 
     doc.save(str(out_path))
-
-    # Post-export anti-leak assertion
     assert_student_docx_clean(out_path, whitelist.get("student_paper_forbidden_keywords", []))
 
 
 def assert_student_docx_clean(docx_path: Path, forbidden_keywords: List[str]) -> None:
-    """Verify zero comments, zero hidden text, zero tracked changes, zero leaked keywords."""
+    """Verify zero comments, zero hidden text, zero tracked changes, zero leaked keywords across ALL XML parts."""
+    all_visible_text_parts: List[str] = []
     with zipfile.ZipFile(docx_path, "r") as zf:
         names = set(zf.namelist())
         if "word/comments.xml" in names:
             docx_path.unlink(missing_ok=True)
             raise RuntimeError("ANTI-LEAK FAIL: 学生卷包含批注文件 word/comments.xml")
-        xml_content = zf.read("word/document.xml").decode("utf-8", errors="ignore")
-        if "<w:vanish" in xml_content:
-            docx_path.unlink(missing_ok=True)
-            raise RuntimeError("ANTI-LEAK FAIL: 学生卷包含隐藏文字标签 <w:vanish>")
-        if "<w:ins " in xml_content or "<w:del " in xml_content:
-            docx_path.unlink(missing_ok=True)
-            raise RuntimeError("ANTI-LEAK FAIL: 学生卷包含修订痕迹 <w:ins>/<w:del>")
+        xml_targets = [
+            n for n in names
+            if n == "word/document.xml"
+            or n.startswith(("word/header", "word/footer"))
+            or n in ("word/footnotes.xml", "word/endnotes.xml")
+        ]
+        for part in xml_targets:
+            xml_content = zf.read(part).decode("utf-8", errors="ignore")
+            if "<w:vanish" in xml_content:
+                docx_path.unlink(missing_ok=True)
+                raise RuntimeError(f"ANTI-LEAK FAIL: 学生卷 {part} 包含隐藏文字标签 <w:vanish>")
+            if "<w:ins " in xml_content or "<w:del " in xml_content:
+                docx_path.unlink(missing_ok=True)
+                raise RuntimeError(f"ANTI-LEAK FAIL: 学生卷 {part} 包含修订痕迹 <w:ins>/<w:del>")
+            # Extract all visible text runs (covers paragraphs, tables, headers, footers, footnotes)
+            all_visible_text_parts.append("".join(re.findall(r"<w:t[^>]*>([^<]*)</w:t>", xml_content)))
 
-    # Plain text scan
-    doc = Document(str(docx_path))
-    full_text = "\n".join(p.text for p in doc.paragraphs)
+    full_text = "\n".join(all_visible_text_parts)
     for kw in forbidden_keywords:
         if kw in full_text:
             docx_path.unlink(missing_ok=True)
-            raise RuntimeError(f"ANTI-LEAK FAIL: 学生卷正文命中禁词 '{kw}'")
+            raise RuntimeError(f"ANTI-LEAK FAIL: 学生卷正文/表格/页眉页脚命中禁词 '{kw}'")
 
 
 def export_teacher_docx(
@@ -239,11 +206,7 @@ def export_teacher_docx(
 
     for idx, q in enumerate(questions, 1):
         mode_tag = "法考原创专项模拟" if q["mode"] == "bar_exam_mock" else "本科期末样题"
-        add_heading_zh(
-            doc,
-            f"第 {idx} 题（{q['id']}｜{mode_tag}｜{q['question_type']}｜{q['points']:g}分）",
-            level=2,
-        )
+        add_heading_zh(doc, f"第 {idx} 题（{q['id']}｜{mode_tag}｜{q['question_type']}｜{q['points']:g}分）", level=2)
         add_para_zh(doc, ", ".join(q["answer"]), bold_prefix="【参考答案】")
         if q.get("options"):
             add_para_zh(doc, "", bold_prefix="【逐项解析】")
@@ -252,7 +215,6 @@ def export_teacher_docx(
                 add_para_zh(doc, f"[{mark}] {opt['key']}项：{opt['rationale']}")
         add_para_zh(doc, q["reasoning"], bold_prefix="【核心法理与论证】")
 
-        # Cited verified evidence WITH version, effective date, doc_number, official/pkulaw URL, and verbatim text
         add_para_zh(doc, "", bold_prefix="【适用法源依据（含版本与官方/法宝核验链接）】")
         for eid in q.get("evidence_refs", []):
             ev = ev_map.get(eid)
@@ -292,14 +254,16 @@ def export_audit_docx(
     ev_map: Dict[str, Dict[str, Any]],
     mat_map: Dict[str, Dict[str, Any]],
     out_path: Path,
+    release_mode: str = "formal",
 ) -> None:
     doc = Document()
     configure_chinese_doc(doc)
 
-    add_heading_zh(doc, blueprint.get("title", "专项试制") + "（内部审校记录）", level=1, center=True)
+    suffix = "（内部审校记录）" if release_mode == "formal" else "（内部审校记录·试制稿）"
+    add_heading_zh(doc, blueprint.get("title", "专项试制") + suffix, level=1, center=True)
     add_para_zh(
         doc,
-        f"蓝图ID：{blueprint.get('blueprint_id')} | 知识截止日：{blueprint.get('knowledge_cutoff')} | "
+        f"蓝图ID：{blueprint.get('blueprint_id')} | 发布模式：{release_mode} | 知识截止日：{blueprint.get('knowledge_cutoff')} | "
         f"题量：{len(questions)} 题 | 提示：正式成卷仍须经 L3 人工审校签字。",
         bold_prefix="【批次概览】",
     )
@@ -314,13 +278,13 @@ def export_audit_docx(
         sd = ", ".join(f"{x['event']}:{x['date']}" for x in q.get("situation_dates", []))
         add_para_zh(
             doc,
-            f"模式={q['mode']} | 状态={q['review_status']} | 争议度={q['controversy_status']} | "
-            f"预研={q.get('is_preresearch', False)}\n"
+            f"模式={q['mode']} | 状态={q['review_status']} | 争议度={q['controversy_status']} | 预研={q.get('is_preresearch', False)}\n"
             f"  案情时点：{sd} | 知识截止日：{q['knowledge_cutoff']}\n"
             f"  素材链 material_refs：{m_desc}\n"
             f"  证据链 evidence_refs：{e_desc}\n"
             f"  要件指纹：{q['legal_elements']} / 事实变量：{q['fact_variables']}\n"
-            f"  L2 盲审：matched={br.get('matched')} | solver_answer={br.get('solver_answer')} | 备注={br.get('notes', '')}",
+            f"  L2 盲审：matched={br.get('matched')} | solver_answer={br.get('solver_answer')} | "
+            f"fact_hash={br.get('reviewed_fact_hash')} | 备注={br.get('notes', '')}",
             bold_prefix=f"[{q['id']}] ",
         )
 
@@ -340,39 +304,16 @@ def export_audit_docx(
     doc.save(str(out_path))
 
 
-def check_formal_readiness(questions: List[Dict[str, Any]]) -> List[str]:
-    blockers: List[str] = []
-    for q in questions:
-        qid = q.get("id", "<unknown>")
-        rstat = q.get("review_status")
-        br = q.get("blind_review") or {}
-        if rstat not in {"l2_blind_passed", "l3_human_approved"}:
-            blockers.append(f"[{qid}] 未完成遮答案独立盲审复核（当前状态={rstat}），仅可导出试制稿（--release-mode trial）")
-            continue
-        if br.get("matched") is not True:
-            blockers.append(f"[{qid}] 独立盲审未通过（matched={br.get('matched')}），禁止正式出卷")
-            continue
-        cur_hash = compute_fact_hash(q)
-        if br.get("reviewed_fact_hash") != cur_hash:
-            blockers.append(
-                f"[{qid}] 改了关键事实却没重审（当前指纹={cur_hash} != 盲审指纹={br.get('reviewed_fact_hash')}），禁止正式出卷"
-            )
-    return blockers
-
-
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Export leak-free Student/Teacher/Audit DOCX files")
+    ensure_utf8_stdio()
+    parser = argparse.ArgumentParser(description="Export leak-free Student/Teacher/Audit DOCX files (v1.0.1)")
     parser.add_argument("--questions", required=True)
     parser.add_argument("--blueprint", required=True)
     parser.add_argument("--evidence", required=True)
     parser.add_argument("--materials", required=True)
     parser.add_argument("--out-dir", required=True)
-    parser.add_argument(
-        "--release-mode",
-        choices=["formal", "trial"],
-        default="formal",
-        help="formal=正式出卷（须全部通过独立盲审且指纹新鲜）；trial=试制稿（未审完时仅允许此模式）",
-    )
+    parser.add_argument("--release-mode", choices=["formal", "trial"], default="formal")
+    parser.add_argument("--strict-syllabus", action="store_true")
     parser.add_argument(
         "--whitelist",
         default=str(Path(__file__).resolve().parent.parent / "templates" / "export-whitelist.json"),
@@ -392,13 +333,20 @@ def main() -> int:
     if isinstance(materials, dict) and "materials" in materials:
         materials = materials["materials"]
 
+    # Always run L1 validation; in formal mode ANY L1 error OR L2 blocker denies export!
+    l1_errors, l1_warnings = validate_batch(
+        questions, materials, evidence, blueprint, strict_syllabus=args.strict_syllabus
+    )
     if args.release_mode == "formal":
-        blockers = check_formal_readiness(questions)
-        if blockers:
-            print("EXPORT BLOCKED (formal release denied; use --release-mode trial for draft preview):", file=sys.stderr)
-            for b in blockers:
+        l2_blockers = check_formal_readiness(questions)
+        all_blockers = l1_errors + [b for b in l2_blockers if b not in l1_errors]
+        if all_blockers:
+            print("EXPORT BLOCKED (formal release denied; fix errors or use --release-mode trial):", file=sys.stderr)
+            for b in all_blockers:
                 print("  BLOCK:", b, file=sys.stderr)
             return 1
+    elif l1_errors:
+        print(f"TRIAL NOTICE: {len(l1_errors)} L1 issue(s) pending resolution before formal release.", file=sys.stderr)
 
     ev_map = {e["evidence_id"]: e for e in evidence}
     mat_map = {m["material_id"]: m for m in materials}
@@ -413,9 +361,9 @@ def main() -> int:
 
     export_student_docx(questions, blueprint, whitelist, p_student, release_mode=args.release_mode)
     export_teacher_docx(questions, blueprint, ev_map, p_teacher, release_mode=args.release_mode)
-    export_audit_docx(questions, blueprint, ev_map, mat_map, p_audit)
+    export_audit_docx(questions, blueprint, ev_map, mat_map, p_audit, release_mode=args.release_mode)
 
-    print(f"EXPORT PASS (mode={args.release_mode}, anti-leak assertions passed):")
+    print(f"EXPORT PASS (mode={args.release_mode}, L1+anti-leak passed, warnings={len(l1_warnings)}):")
     print(" ", p_student)
     print(" ", p_teacher)
     print(" ", p_audit)

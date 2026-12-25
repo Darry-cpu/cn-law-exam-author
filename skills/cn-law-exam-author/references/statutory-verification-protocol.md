@@ -18,10 +18,9 @@
 3. **禁止泛主页敷衍链接**：`source_url` 必须指向该规范性文件的**具体详情页 URL**（例如 `https://www.court.gov.cn/fabu/xiangqing/282721.html`），严禁只填 `https://www.court.gov.cn/` 或 `https://flk.npc.gov.cn/` 等域名根目录。
 4. **宁缺毋滥，查不到就停**：若网络/MCP 暂时无法核到某条法规的逐字原文、最新修订状态或历史版本，**立即中止该题放行**并在审校记录中标明「待权威库/人工补证」，严禁为了凑题数硬写。
 
-## 3. 北大法宝 MCP（`pkulaw-search`）标准调用链（已实测通过）
+## 3. 北大法宝 MCP（`pkulaw-search`）标准调用链（只考现行法，不建旧法库）
 
-1. **查缓存**：先查工作区 `verified_evidence_store.json` 是否已有未过期的逐字核验记录；
-2. **现行精确取条**：调用 `get_law_article(law_title, article_number)` 或 `get_law_articles_by_range(...)` 获取官方逐字原文、发文字号、施行日、时效与精确到条号的法宝链接（`?way=mcp#tiao_X`）；
-3. **跨施行日历史正文核验**：调用 `list_law_versions(law_title)` 与 `get_law_article_history(law_title, article_number, as_of="YYYY-MM-DD")` 核对历史版本原文与条号变迁（如《公司法》2018 版第 16 条 → 2023 版第 15 条）；需要比对修订细节时调用 `diff_law_article_versions`；
-4. **成题后法条幻觉终检**：将成题的 `reasoning` 与引用条文送入 `verify_law_citations`，确认零编造、零错引条号；
-5. **写入证据库并过 L1**：写入 `verified_evidence_store.json`（`verification_method: "pkulaw_mcp_fulltext"`、`verbatim_quote: true`），再由 `validate_exam.py` 执行 L1 自动校验。
+1. **查缓存**：先查工作区 `verified_evidence_store.json` 是否已有未过期的现行逐字核验记录；
+2. **现行精确取条**：调用 `get_law_article(law_title, article_number)` 或 `get_law_articles_by_range(...)` 获取**现行有效版**逐字原文、版本号、发文字号、施行日与精确到条号的法宝链接（`?way=mcp#tiao_X`）；确认案情最早关键日期 `>= effective_date`；
+3. **成题后法条幻觉终检**：将成题引用的法名、条号与原文送入 `verify_law_citations`，确认逐字一致、零错引条号；
+4. **写入证据库并过 L1**：写入 `verified_evidence_store.json`（`verification_method: "pkulaw_mcp_fulltext"`、`verbatim_quote: true`、`status: "in_force"`），再由 `validate_exam.py` 执行 L1 自动校验。

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Build an optional LOCAL private SQLite FTS5 index from user-owned PDFs across ALL 18 Bar Exam subjects:
+Build an optional LOCAL private SQLite index from user-owned PDFs across ALL 18 Bar Exam subjects:
   - All 9 Official 2026 Nine-Volume Guidebooks verified chapter-to-PDF page maps (NINE_VOL_TOC)
   - 2026 Case Analysis Guide Vol.1 (刑法/刑诉/行政法) + Vol.2 (民法/商法/民诉)
   - 2014-2025 Past Exams (Paper 1 + Paper 2 + Subjective, all 18 subjects)
@@ -16,6 +16,9 @@ import sqlite3
 import sys
 from pathlib import Path
 from typing import Dict, List, Tuple
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from validate_exam import ensure_utf8_stdio
 
 try:
     from pypdf import PdfReader
@@ -215,9 +218,7 @@ def init_db(db_path: Path) -> sqlite3.Connection:
             source_file TEXT,
             content TEXT
         );
-        CREATE VIRTUAL TABLE docs_fts USING fts5(
-            title, content, content='docs', content_rowid='id', tokenize='unicode61'
-        );
+        CREATE INDEX idx_docs_group_subj_year ON docs(doc_group, subject, year DESC);
         """
     )
     conn.commit()
@@ -385,7 +386,8 @@ def index_course_materials(conn: sqlite3.Connection, course_dir: Path, course_na
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Build local private SQLite FTS5 index (All 18 Bar Exam Subjects &/or Undergraduate Course)")
+    ensure_utf8_stdio()
+    parser = argparse.ArgumentParser(description="Build local private SQLite index (All 18 Bar Exam Subjects &/or Undergraduate Course)")
     parser.add_argument("--guides-dir", default=None, help="Optional: directory containing 2026 official guide PDFs (all 9 books + Case Vol.1/Vol.2)")
     parser.add_argument("--past-exams-dir", default=None, help="Optional: directory containing deduplicated past exam PDFs")
     parser.add_argument("--course-dir", default=None, help="Optional: directory containing undergrad course syllabus/slides/textbook/past exams (PDF/DOCX/MD/TXT)")
@@ -419,7 +421,6 @@ def main() -> int:
         cur.execute("INSERT INTO meta VALUES (?, ?)", ("course_name", args.course_name))
         c3 = index_course_materials(conn, Path(args.course_dir), args.course_name)
 
-    cur.execute("INSERT INTO docs_fts(rowid, title, content) SELECT id, title, content FROM docs")
     conn.commit()
     conn.close()
 

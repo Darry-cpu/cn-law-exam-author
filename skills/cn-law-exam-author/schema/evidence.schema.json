@@ -28,6 +28,8 @@
         "departmental_rule",
         "international_treaty",
         "official_policy_document",
+        "authoritative_doctrine_source",
+        "historical_legal_source",
         "spc_guiding_case",
         "spc_reference_case",
         "typical_case",
